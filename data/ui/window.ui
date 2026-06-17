@@ -1,0 +1,730 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<interface>
+  <template class="FlacsmithWindow" parent="AdwApplicationWindow">
+    <property name="title">Flacsmith</property>
+    <property name="default-width">870</property>
+    <property name="default-height">900</property>
+    <property name="width-request">870</property>
+    <property name="height-request">900</property>
+    <property name="content">
+      <object class="AdwBreakpoint">
+        <condition>max-width: 500sp</condition>
+        <setter object="split_view" property="collapsed">True</setter>
+      </object>
+    </property>
+
+    <!-- Main Split View Layout -->
+    <child>
+      <object class="AdwNavigationSplitView" id="split_view">
+        <property name="min-sidebar-width">280</property>
+        <property name="max-sidebar-width">350</property>
+
+        <!-- SIDEBAR -->
+        <property name="sidebar">
+          <object class="AdwNavigationPage">
+            <property name="title">Flacsmith</property>
+            <property name="tag">sidebar</property>
+            <property name="child">
+              <object class="AdwToolbarView">
+                <child type="top">
+                  <object class="AdwHeaderBar">
+                    <property name="show-end-title-buttons">false</property>
+                    <child type="end">
+                      <object class="GtkMenuButton">
+                        <property name="icon-name">open-menu-symbolic</property>
+                        <property name="menu-model">primary_menu</property>
+                        <property name="tooltip-text">Main Menu</property>
+                        <property name="primary">true</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+
+                <property name="content">
+                  <object class="GtkScrolledWindow">
+                    <property name="hscrollbar-policy">never</property>
+                    <property name="vexpand">true</property>
+                    <child>
+                      <object class="AdwClamp">
+                        <property name="maximum-size">400</property>
+                        <child>
+                          <object class="GtkBox">
+                            <property name="orientation">vertical</property>
+                            <property name="margin-top">24</property>
+                            <property name="margin-bottom">24</property>
+                            <property name="margin-start">12</property>
+                            <property name="margin-end">12</property>
+                            <property name="spacing">24</property>
+
+                            <!-- Conversion Profile Title -->
+                            <child>
+                              <object class="GtkLabel">
+                                <property
+                                                                    name="label"
+                                                                >Conversion Profile</property>
+                                <property name="halign">start</property>
+                                <style>
+                                  <class name="heading" />
+                                </style>
+                              </object>
+                            </child>
+
+                            <!-- CD Quality Profile -->
+                            <child>
+                              <object class="GtkListBox" id="profile_cd_list">
+                                <property
+                                                                    name="selection-mode"
+                                                                >single</property>
+                                <style>
+                                  <class name="boxed-list" />
+                                </style>
+
+                                <child>
+                                  <object class="AdwActionRow" id="profile_cd">
+                                    <property
+                                                                            name="title"
+                                                                        >CD Quality FLAC</property>
+                                    <property
+                                                                            name="subtitle"
+                                                                        >16-bit / 44.1 kHz FLAC</property>
+                                    <property name="activatable">true</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+
+                            <!-- MP3 320 Profile -->
+                            <child>
+                              <object class="GtkListBox" id="profile_mp3_list">
+                                <property
+                                                                    name="selection-mode"
+                                                                >single</property>
+                                <style>
+                                  <class name="boxed-list" />
+                                </style>
+
+                                <child>
+                                  <object class="AdwActionRow" id="profile_mp3">
+                                    <property
+                                                                            name="title"
+                                                                        >High Quality MP3</property>
+                                    <property
+                                                                            name="subtitle"
+                                                                        >320 kbps MP3</property>
+                                    <property name="activatable">true</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+
+                            <!-- Opus Profile -->
+                            <child>
+                              <object class="GtkListBox" id="profile_opus_list">
+                                <property
+                                                                    name="selection-mode"
+                                                                >single</property>
+                                <style>
+                                  <class name="boxed-list" />
+                                </style>
+
+                                <child>
+                                  <object
+                                                                        class="AdwActionRow"
+                                                                        id="profile_opus"
+                                                                    >
+                                    <property
+                                                                            name="title"
+                                                                        >High Quality Opus</property>
+                                    <property
+                                                                            name="subtitle"
+                                                                        >512 kbps Opus (near-lossless)</property>
+                                    <property name="activatable">true</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+
+                            <!-- Conversion Info Title -->
+                            <child>
+                              <object class="GtkLabel">
+                                <property
+                                                                    name="label"
+                                                                >Conversion Info</property>
+                                <property name="halign">start</property>
+                                <style>
+                                  <class name="heading" />
+                                </style>
+                              </object>
+                            </child>
+
+                            <!-- Input Info Box -->
+                            <child>
+                              <object class="GtkListBox" id="input_info_list">
+                                <property name="selection-mode">none</property>
+                                <style>
+                                  <class name="boxed-list" />
+                                </style>
+
+                                <!-- Tracks -->
+                                <child>
+                                  <object
+                                                                        class="AdwActionRow"
+                                                                        id="input_tracks_row"
+                                                                    >
+                                    <property
+                                                                            name="title"
+                                                                        >Input: 0 tracks</property>
+                                    <property name="subtitle">—</property>
+                                  </object>
+                                </child>
+
+                                <!-- Duration -->
+                                <child>
+                                  <object
+                                                                        class="AdwActionRow"
+                                                                        id="input_duration_row"
+                                                                    >
+                                    <property name="title">Duration</property>
+                                    <property name="subtitle">—</property>
+                                  </object>
+                                </child>
+
+                                <!-- Total Size -->
+                                <child>
+                                  <object
+                                                                        class="AdwActionRow"
+                                                                        id="input_size_row"
+                                                                    >
+                                    <property name="title">Total Size</property>
+                                    <property name="subtitle">—</property>
+                                  </object>
+                                </child>
+
+                                <!-- Codec Type -->
+                                <child>
+                                  <object
+                                                                        class="AdwActionRow"
+                                                                        id="input_codec_row"
+                                                                    >
+                                    <property name="title">Codec</property>
+                                    <property
+                                                                            name="subtitle"
+                                                                        >Lossless</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+
+                            <!-- Output Info Box -->
+                            <child>
+                              <object class="GtkListBox" id="output_info_list">
+                                <property name="selection-mode">none</property>
+                                <style>
+                                  <class name="boxed-list" />
+                                </style>
+
+                                <!-- Tracks -->
+                                <child>
+                                  <object
+                                                                        class="AdwActionRow"
+                                                                        id="output_tracks_row"
+                                                                    >
+                                    <property
+                                                                            name="title"
+                                                                        >Output: 0 tracks</property>
+                                    <property
+                                                                            name="subtitle"
+                                                                        >16-bit / 44.1 kHz FLAC</property>
+                                  </object>
+                                </child>
+
+                                <!-- Estimated Size -->
+                                <child>
+                                  <object
+                                                                        class="AdwActionRow"
+                                                                        id="output_size_row"
+                                                                    >
+                                    <property
+                                                                            name="title"
+                                                                        >Estimated Size</property>
+                                    <property name="subtitle">—</property>
+                                  </object>
+                                </child>
+
+                                <!-- Compression Ratio -->
+                                <child>
+                                  <object
+                                                                        class="AdwActionRow"
+                                                                        id="output_ratio_row"
+                                                                    >
+                                    <property
+                                                                            name="title"
+                                                                        >Compression</property>
+                                    <property name="subtitle">—</property>
+                                  </object>
+                                </child>
+
+                                <!-- Codec Type -->
+                                <child>
+                                  <object
+                                                                        class="AdwActionRow"
+                                                                        id="output_codec_row"
+                                                                    >
+                                    <property name="title">Codec</property>
+                                    <property
+                                                                            name="subtitle"
+                                                                        >Lossless</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                  </object>
+                </property>
+              </object>
+            </property>
+          </object>
+        </property>
+
+        <!-- MAIN CONTENT -->
+        <property name="content">
+          <object class="AdwNavigationPage">
+            <property name="title">Converter</property>
+            <property name="tag">content</property>
+            <property name="child">
+              <!-- ← TOAST OVERLAY DODATO OVDE -->
+              <object class="AdwToastOverlay" id="toast_overlay">
+                <property name="child">
+                  <object class="AdwToolbarView">
+                    <child type="top">
+                      <object class="AdwHeaderBar" id="header_bar">
+                        <!-- Window controls shown here (close button) -->
+                      </object>
+                    </child>
+
+                    <property name="content">
+                      <object class="GtkBox">
+                        <property name="orientation">vertical</property>
+
+                        <!-- Main Content Stack -->
+                        <child>
+                          <object class="GtkStack" id="content_stack">
+                            <property name="vexpand">true</property>
+                            <property
+                                                            name="transition-type"
+                                                        >crossfade</property>
+
+                            <!-- EMPTY STATE: Drag and Drop Area -->
+                            <child>
+                              <object class="GtkStackPage">
+                                <property name="name">empty</property>
+                                <property name="child">
+                                  <object class="GtkBox">
+                                    <property
+                                                                            name="orientation"
+                                                                        >vertical</property>
+                                    <property name="valign">center</property>
+                                    <property name="vexpand">true</property>
+
+                                    <child>
+                                      <object class="AdwClamp">
+                                        <property
+                                                                                    name="maximum-size"
+                                                                                >600</property>
+                                        <child>
+                                          <object class="GtkBox" id="drop_area">
+                                            <property
+                                                                                            name="orientation"
+                                                                                        >vertical</property>
+                                            <property
+                                                                                            name="spacing"
+                                                                                        >16</property>
+                                            <property
+                                                                                            name="halign"
+                                                                                        >center</property>
+                                            <property
+                                                                                            name="valign"
+                                                                                        >center</property>
+                                            <style>
+                                              <class name="dnd-area" />
+                                            </style>
+
+                                            <!-- Music Icon -->
+                                            <child>
+                                              <object class="GtkImage">
+                                                <property
+                                                                                                    name="icon-name"
+                                                                                                >folder-music-symbolic</property>
+                                                <property
+                                                                                                    name="pixel-size"
+                                                                                                >96</property>
+                                                <style>
+                                                  <class name="accent" />
+                                                </style>
+                                              </object>
+                                            </child>
+
+                                            <!-- Title -->
+                                            <child>
+                                              <object class="GtkLabel">
+                                                <property
+                                                                                                    name="label"
+                                                                                                >Drag audio files here</property>
+                                                <style>
+                                                  <class name="title-1" />
+                                                  <class name="accent" />
+                                                </style>
+                                              </object>
+                                            </child>
+
+                                            <!-- "or" text -->
+                                            <child>
+                                              <object class="GtkLabel">
+                                                <property
+                                                                                                    name="label"
+                                                                                                >or</property>
+                                                <style>
+                                                  <class name="accent" />
+                                                </style>
+                                              </object>
+                                            </child>
+
+                                            <!-- Choose Files/Folder Icon Buttons -->
+                                            <child>
+                                              <object class="GtkBox">
+                                                <property
+                                                                                                    name="orientation"
+                                                                                                >horizontal</property>
+                                                <property
+                                                                                                    name="halign"
+                                                                                                >center</property>
+                                                <property
+                                                                                                    name="spacing"
+                                                                                                >18</property>
+                                                <property
+                                                                                                    name="margin-top"
+                                                                                                >12</property>
+                                                <property
+                                                                                                    name="margin-bottom"
+                                                                                                >12</property>
+
+                                                <!-- Choose Files Button -->
+                                                <child>
+                                                  <object
+                                                                                                        class="GtkButton"
+                                                                                                        id="choose_files_button"
+                                                                                                    >
+                                                    <property
+                                                                                                            name="icon-name"
+                                                                                                        >document-open-symbolic</property>
+                                                    <property
+                                                                                                            name="tooltip-text"
+                                                                                                        >Choose Files</property>
+                                                    <style>
+                                                      <class name="circular" />
+                                                      <class name="flat" />
+                                                      <class name="accent" />
+                                                    </style>
+                                                  </object>
+                                                </child>
+
+                                                <!-- Choose Folder Button -->
+                                                <child>
+                                                  <object
+                                                                                                        class="GtkButton"
+                                                                                                        id="choose_folder_button"
+                                                                                                    >
+                                                    <property
+                                                                                                            name="icon-name"
+                                                                                                        >folder-open-symbolic</property>
+                                                    <property
+                                                                                                            name="tooltip-text"
+                                                                                                        >Choose Folder</property>
+                                                    <style>
+                                                      <class name="circular" />
+                                                      <class name="flat" />
+                                                      <class name="accent" />
+                                                    </style>
+                                                  </object>
+                                                </child>
+                                              </object>
+                                            </child>
+
+                                            <!-- Supported formats text -->
+                                            <child>
+                                              <object class="GtkLabel">
+                                                <property
+                                                                                                    name="label"
+                                                                                                >Supported formats: FLAC</property>
+                                                <style>
+                                                  <class name="accent" />
+                                                  <class name="caption" />
+                                                </style>
+                                              </object>
+                                            </child>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+
+                            <!-- FILES STATE: File List -->
+                            <child>
+                              <object class="GtkStackPage">
+                                <property name="name">files</property>
+                                <property name="child">
+                                  <object class="GtkScrolledWindow">
+                                    <property
+                                                                            name="hscrollbar-policy"
+                                                                        >never</property>
+                                    <property name="vexpand">true</property>
+
+                                    <child>
+                                      <object class="AdwClamp">
+                                        <property
+                                                                                    name="maximum-size"
+                                                                                >1400</property>
+                                        <property
+                                                                                    name="margin-top"
+                                                                                >12</property>
+                                        <property
+                                                                                    name="margin-bottom"
+                                                                                >12</property>
+                                        <property
+                                                                                    name="margin-start"
+                                                                                >12</property>
+                                        <property
+                                                                                    name="margin-end"
+                                                                                >12</property>
+
+                                        <child>
+                                          <object class="GtkBox">
+                                            <property
+                                                                                            name="orientation"
+                                                                                        >vertical</property>
+                                            <property
+                                                                                            name="spacing"
+                                                                                        >12</property>
+
+                                            <!-- ← DODAJ ALBUM HEADER OVDE -->
+                                            <child>
+                                              <object
+                                                                                                class="GtkBox"
+                                                                                                id="album_header_box"
+                                                                                            >
+                                                <property
+                                                                                                    name="orientation"
+                                                                                                >vertical</property>
+                                                <property
+                                                                                                    name="spacing"
+                                                                                                >6</property>
+                                                <property
+                                                                                                    name="margin-bottom"
+                                                                                                >6</property>
+                                                <property
+                                                                                                    name="visible"
+                                                                                                >false</property>
+                                                <style>
+                                                  <class name="card" />
+                                                  <class
+                                                                                                        name="album-header-dnd"
+                                                                                                    />  <!-- ← DODAJ -->
+                                                </style>
+
+                                                <child>
+                                                  <object class="GtkBox">
+                                                    <property
+                                                                                                            name="orientation"
+                                                                                                        >vertical</property>
+                                                    <property
+                                                                                                            name="margin-top"
+                                                                                                        >16</property>
+                                                    <property
+                                                                                                            name="margin-bottom"
+                                                                                                        >16</property>
+                                                    <property
+                                                                                                            name="margin-start"
+                                                                                                        >16</property>
+                                                    <property
+                                                                                                            name="margin-end"
+                                                                                                        >16</property>
+                                                    <property
+                                                                                                            name="spacing"
+                                                                                                        >4</property>
+
+                                                    <child>
+                                                      <object
+                                                                                                                class="GtkLabel"
+                                                                                                                id="album_artist_label"
+                                                                                                            >
+                                                        <property
+                                                                                                                    name="halign"
+                                                                                                                >start</property>
+                                                        <property
+                                                                                                                    name="ellipsize"
+                                                                                                                >end</property>
+                                                        <style>
+                                                          <class
+                                                                                                                        name="title-4"
+                                                                                                                    />
+                                                        </style>
+                                                      </object>
+                                                    </child>
+
+                                                    <child>
+                                                      <object
+                                                                                                                class="GtkLabel"
+                                                                                                                id="album_title_label"
+                                                                                                            >
+                                                        <property
+                                                                                                                    name="halign"
+                                                                                                                >start</property>
+                                                        <property
+                                                                                                                    name="ellipsize"
+                                                                                                                >end</property>
+                                                        <style>
+                                                          <class
+                                                                                                                        name="heading"
+                                                                                                                    />
+                                                          <class
+                                                                                                                        name="dim-label"
+                                                                                                                    />
+                                                        </style>
+                                                      </object>
+                                                    </child>
+                                                  </object>
+                                                </child>
+                                              </object>
+                                            </child>
+
+                                            <!-- File List -->
+                                            <child>
+                                              <object
+                                                                                                class="GtkListBox"
+                                                                                                id="file_list"
+                                                                                            >
+                                                <property
+                                                                                                    name="selection-mode"
+                                                                                                >none</property>
+                                                <style>
+                                                  <class name="boxed-list" />
+                                                </style>
+                                              </object>
+                                            </child>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+
+                        <!-- Progress Bar (hidden by default) -->
+                        <child>
+                          <object class="GtkBox" id="progress_box">
+                            <property name="orientation">vertical</property>
+                            <property name="margin-top">12</property>
+                            <property name="margin-bottom">6</property>
+                            <property name="margin-start">12</property>
+                            <property name="margin-end">12</property>
+                            <property name="spacing">6</property>
+                            <property name="visible">false</property>
+
+                            <child>
+                              <object class="GtkLabel" id="progress_label">
+                                <property
+                                                                    name="label"
+                                                                >Converting files...</property>
+                                <property name="halign">start</property>
+                              </object>
+                            </child>
+
+                            <child>
+                              <object class="GtkProgressBar" id="progress_bar">
+                                <property name="show-text">true</property>
+                              </object>
+                            </child>
+
+                            <child>
+                              <object class="GtkLabel" id="current_file_label">
+                                <property name="halign">start</property>
+                                <property name="ellipsize">middle</property>
+                                <style>
+                                  <class name="dim-label" />
+                                  <class name="caption" />
+                                </style>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                    </property>
+
+                    <!-- Bottom Action Bar -->
+                    <child type="bottom">
+                      <object class="GtkBox">
+                        <property name="orientation">horizontal</property>
+                        <property name="spacing">12</property>
+                        <property name="margin-top">12</property>
+                        <property name="margin-bottom">12</property>
+                        <property name="margin-start">12</property>
+                        <property name="margin-end">12</property>
+                        <property name="homogeneous">true</property>
+
+                        <!-- Remove Files Button (Left) -->
+                        <child>
+                          <object class="GtkButton" id="remove_files_button">
+                            <property name="label">Remove Files</property>
+                            <property name="sensitive">false</property>
+                            <style>
+                              <class name="destructive-action" />
+                            </style>
+                          </object>
+                        </child>
+
+                        <!-- Convert Files Button (Right) -->
+                        <child>
+                          <object class="GtkButton" id="convert_button">
+                            <property name="label">Convert Files</property>
+                            <property name="sensitive">false</property>
+                            <style>
+                              <class name="suggested-action" />
+                            </style>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                  </object>
+                </property>
+              </object>
+              <!-- ← TOAST OVERLAY ZATVOREN OVDE -->
+            </property>
+          </object>
+        </property>
+      </object>
+    </child>
+  </template>
+
+  <!-- Primary Menu -->
+  <menu id="primary_menu">
+    <section>
+      <item>
+        <attribute name="label" translatable="yes">_Preferences</attribute>
+        <attribute name="action">app.preferences</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="yes">_About Flacsmith</attribute>
+        <attribute name="action">app.about</attribute>
+      </item>
+    </section>
+  </menu>
+</interface>

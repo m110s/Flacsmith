@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#8b1e3f;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#5a0f24;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  
+  <!-- Background -->
+  <rect width="128" height="128" rx="20" fill="url(#grad)"/>
+  
+  <!-- Waveform bars -->
+  <rect x="20" y="50" width="6" height="28" rx="3" fill="white" opacity="0.9"/>
+  <rect x="30" y="40" width="6" height="48" rx="3" fill="white" opacity="0.9"/>
+  <rect x="40" y="35" width="6" height="58" rx="3" fill="white" opacity="0.9"/>
+  <rect x="50" y="45" width="6" height="38" rx="3" fill="white" opacity="0.9"/>
+  
+  <!-- Arrow -->
+  <path d="M 70 50 L 90 50 L 90 45 L 100 55 L 90 65 L 90 60 L 70 60 Z" 
+        fill="white" opacity="0.9"/>
+  
+  <!-- Lower waveform -->
+  <rect x="75" y="55" width="4" height="18" rx="2" fill="white" opacity="0.6"/>
+  <rect x="82" y="50" width="4" height="28" rx="2" fill="white" opacity="0.6"/>
+  <rect x="89" y="52" width="4" height="24" rx="2" fill="white" opacity="0.6"/>
+  <rect x="96" y="57" width="4" height="14" rx="2" fill="white" opacity="0.6"/>
+  
+  <!-- Text -->
+  <text x="64" y="105" font-family="sans-serif" font-size="16" font-weight="bold" 
+        text-anchor="middle" fill="white">Flacsmith</text>
+</svg>

@@ -1,0 +1,151 @@
+use crate::conversion::ConversionEngine;
+use crate::models::{AudioFile, ConversionProfile};
+use gtk::subclass::prelude::*;
+use gtk::{glib, CompositeTemplate};
+use libadwaita as adw;
+use libadwaita::subclass::prelude::*;
+use std::cell::RefCell;
+
+#[derive(Debug, CompositeTemplate)]
+#[template(resource = "/org/flacsmith/Flacsmith/ui/window.ui")]
+pub struct FlacsmithWindow {
+    // Template children - UI elements
+    #[template_child]
+    pub content_stack: TemplateChild<gtk::Stack>,
+
+    #[template_child]
+    pub drop_area: TemplateChild<gtk::Box>,
+
+    #[template_child]
+    pub choose_files_button: TemplateChild<gtk::Button>,
+
+    #[template_child]
+    pub choose_folder_button: TemplateChild<gtk::Button>,
+
+    #[template_child]
+    pub file_list: TemplateChild<gtk::ListBox>,
+
+    #[template_child]
+    pub remove_files_button: TemplateChild<gtk::Button>,
+
+    #[template_child]
+    pub convert_button: TemplateChild<gtk::Button>,
+
+    #[template_child]
+    pub progress_box: TemplateChild<gtk::Box>,
+
+    #[template_child]
+    pub progress_bar: TemplateChild<gtk::ProgressBar>,
+
+    #[template_child]
+    pub current_file_label: TemplateChild<gtk::Label>,
+
+    pub audio_files: RefCell<Vec<AudioFile>>,
+
+    pub conversion_engine: RefCell<Option<ConversionEngine>>,
+
+    #[template_child]
+    pub toast_overlay: TemplateChild<adw::ToastOverlay>,
+    #[template_child]
+    pub album_header_box: TemplateChild<gtk::Box>,
+    #[template_child]
+    pub album_artist_label: TemplateChild<gtk::Label>,
+    #[template_child]
+    pub album_title_label: TemplateChild<gtk::Label>,
+
+    // Input Info rows
+    #[template_child]
+    pub input_tracks_row: TemplateChild<adw::ActionRow>,
+    #[template_child]
+    pub input_duration_row: TemplateChild<adw::ActionRow>,
+    #[template_child]
+    pub input_size_row: TemplateChild<adw::ActionRow>,
+    #[template_child]
+    pub input_codec_row: TemplateChild<adw::ActionRow>,
+
+    // Output Info rows
+    #[template_child]
+    pub output_tracks_row: TemplateChild<adw::ActionRow>,
+    #[template_child]
+    pub output_size_row: TemplateChild<adw::ActionRow>,
+    #[template_child]
+    pub output_ratio_row: TemplateChild<adw::ActionRow>,
+    #[template_child]
+    pub output_codec_row: TemplateChild<adw::ActionRow>,
+
+    // Profile list boxes
+    #[template_child]
+    pub profile_cd_list: TemplateChild<gtk::ListBox>,
+    #[template_child]
+    pub profile_mp3_list: TemplateChild<gtk::ListBox>,
+    #[template_child]
+    pub profile_opus_list: TemplateChild<gtk::ListBox>,
+
+    // Selected profile
+    pub selected_profile: RefCell<ConversionProfile>,
+}
+
+#[glib::object_subclass]
+impl ObjectSubclass for FlacsmithWindow {
+    const NAME: &'static str = "FlacsmithWindow";
+    type Type = super::FlacsmithWindow;
+    type ParentType = adw::ApplicationWindow;
+
+    fn class_init(klass: &mut Self::Class) {
+        klass.bind_template();
+    }
+
+    fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
+        obj.init_template();
+    }
+}
+
+impl ObjectImpl for FlacsmithWindow {
+    fn constructed(&self) {
+        self.parent_constructed();
+
+        // Setup UI after construction
+        let obj = self.obj();
+        obj.setup_callbacks();
+    }
+}
+
+impl WidgetImpl for FlacsmithWindow {}
+impl WindowImpl for FlacsmithWindow {}
+impl ApplicationWindowImpl for FlacsmithWindow {}
+impl AdwApplicationWindowImpl for FlacsmithWindow {}
+
+impl Default for FlacsmithWindow {
+    fn default() -> Self {
+        Self {
+            content_stack: TemplateChild::default(),
+            drop_area: TemplateChild::default(),
+            choose_files_button: TemplateChild::default(),
+            choose_folder_button: TemplateChild::default(),
+            file_list: TemplateChild::default(),
+            remove_files_button: TemplateChild::default(),
+            convert_button: TemplateChild::default(),
+            progress_box: TemplateChild::default(),
+            progress_bar: TemplateChild::default(),
+            current_file_label: TemplateChild::default(),
+            audio_files: RefCell::new(Vec::new()),
+            conversion_engine: RefCell::new(None),
+            toast_overlay: TemplateChild::default(),
+            album_header_box: TemplateChild::default(),
+            album_artist_label: TemplateChild::default(),
+            album_title_label: TemplateChild::default(),
+            input_tracks_row: TemplateChild::default(),
+            input_duration_row: TemplateChild::default(),
+            input_size_row: TemplateChild::default(),
+            input_codec_row: TemplateChild::default(),
+            output_tracks_row: TemplateChild::default(),
+            output_size_row: TemplateChild::default(),
+            output_ratio_row: TemplateChild::default(),
+            output_codec_row: TemplateChild::default(),
+            profile_cd_list: TemplateChild::default(),
+            profile_mp3_list: TemplateChild::default(),
+            profile_opus_list: TemplateChild::default(),
+            selected_profile: RefCell::new(ConversionProfile::CdQualityFlac),
+        }
+    }
+}

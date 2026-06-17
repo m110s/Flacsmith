@@ -1,0 +1,171 @@
+use crate::conversion::AudioConverter;
+use crate::models::{AudioFile, ConversionProfile};
+use rayon::prelude::*;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Instant;
+
+#[derive(Debug, Clone)]
+pub enum ConversionStatus {
+    Pending,
+    Success,
+    #[allow(dead_code)]
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct ConversionTask {
+    pub audio_file: AudioFile,
+    pub output_path: PathBuf,
+    pub status: ConversionStatus,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConversionEngine {
+    tasks: Arc<Mutex<Vec<ConversionTask>>>,
+    profile: ConversionProfile,
+    start_time: Arc<Mutex<Option<Instant>>>,
+}
+
+impl ConversionEngine {
+    pub fn new(
+        files: Vec<AudioFile>,
+        profile: ConversionProfile,
+        output_dir: Option<PathBuf>,
+        _delete_originals: bool,
+    ) -> Self {
+        let tasks = files
+            .into_iter()
+            .map(|audio_file| {
+                let output_path = AudioConverter::get_output_path(
+                    &audio_file,
+                    output_dir.as_deref(),
+                    profile,
+                );
+
+                ConversionTask {
+                    audio_file,
+                    output_path,
+                    status: ConversionStatus::Pending,
+                }
+            })
+            .collect();
+
+        Self {
+            tasks: Arc::new(Mutex::new(tasks)),
+            profile,
+            start_time: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn start(&self, thread_count: u32) {
+        let tasks = Arc::clone(&self.tasks);
+        let profile = self.profile;
+        let start_time = Arc::clone(&self.start_time);
+
+        // Save start time
+        *start_time.lock().unwrap() = Some(Instant::now());
+
+        thread::spawn(move || {
+            // Build thread pool
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(thread_count as usize)
+                .build()
+                .unwrap()
+                .install(|| {
+                    Self::process_tasks(tasks, profile);
+                });
+        });
+    }
+
+    fn process_tasks(tasks: Arc<Mutex<Vec<ConversionTask>>>, profile: ConversionProfile) {
+        // Get all tasks as indexed list
+        let task_list: Vec<(usize, AudioFile, PathBuf)> = {
+            let tasks = tasks.lock().unwrap();
+            tasks
+                .iter()
+                .enumerate()
+                .map(|(idx, task)| (idx, task.audio_file.clone(), task.output_path.clone()))
+                .collect()
+        };
+
+        let total = task_list.len();
+
+        // Process in parallel with rayon
+        task_list
+            .par_iter()
+            .for_each(|(idx, audio_file, output_path)| {
+                println!(
+                    "Converting [{}/{}]: {}",
+                    idx + 1,
+                    total,
+                    audio_file.output_stem()
+                );
+
+                // Create output directory
+                if let Some(parent) = output_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+
+                // Convert
+                let result = AudioConverter::convert(audio_file, output_path, profile);
+
+                // Update status
+                let mut tasks = tasks.lock().unwrap();
+                match result {
+                    Ok(_) => {
+                        tasks[*idx].status = ConversionStatus::Success;
+                    }
+                    Err(e) => {
+                        tasks[*idx].status = ConversionStatus::Failed(e);
+                    }
+                }
+            });
+
+        println!("All conversions complete!");
+    }
+
+    pub fn get_progress(&self) -> (usize, usize) {
+        let tasks = self.tasks.lock().unwrap();
+        let completed = tasks
+            .iter()
+            .filter(|t| {
+                matches!(
+                    t.status,
+                    ConversionStatus::Success | ConversionStatus::Failed(_)
+                )
+            })
+            .count();
+
+        (completed, tasks.len())
+    }
+
+    pub fn get_elapsed_time(&self) -> Option<std::time::Duration> {
+        self.start_time.lock().unwrap().map(|start| start.elapsed())
+    }
+
+    /// Returns (successful_count, failed_count)
+    pub fn get_results(&self) -> (usize, usize) {
+        let tasks = self.tasks.lock().unwrap();
+        let success = tasks
+            .iter()
+            .filter(|t| matches!(t.status, ConversionStatus::Success))
+            .count();
+        let failed = tasks
+            .iter()
+            .filter(|t| matches!(t.status, ConversionStatus::Failed(_)))
+            .count();
+        (success, failed)
+    }
+
+    /// Returns paths of successfully converted original files
+    pub fn get_successful_original_paths(&self) -> Vec<PathBuf> {
+        let tasks = self.tasks.lock().unwrap();
+        tasks
+            .iter()
+            .filter(|t| matches!(t.status, ConversionStatus::Success))
+            .map(|t| t.audio_file.path.clone())
+            .collect()
+    }
+}

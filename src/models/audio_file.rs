@@ -1,0 +1,282 @@
+use crate::models::cue_sheet::{self, CueSheet, CueTrack};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Jedinstveni ID po redu — neophodan jer kod CUE albuma više redova deli istu putanju.
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_id() -> u64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Debug, Clone)]
+pub struct AudioFile {
+    /// Jedinstveni ID ovog reda (CUE numere dele istu `path`).
+    pub id: u64,
+    pub path: PathBuf,
+    pub filename: String,
+    pub sample_rate: u32,
+    pub bit_depth: u8,
+    /// Veličina fajla; za CUE numeru je procena srazmerna trajanju.
+    pub file_size: u64,
+    /// Trajanje izvornog fajla u ms (0 ako nepoznato).
+    pub total_ms: u64,
+    pub selected: bool,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    /// Prisutno ako je ovaj red jedna numera iz CUE albuma.
+    pub cue_track: Option<CueTrack>,
+}
+
+impl AudioFile {
+    pub fn new(path: PathBuf) -> Option<Self> {
+        let filename = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Unknown")
+            .to_string();
+
+        let file_size = std::fs::metadata(&path).ok()?.len();
+        let (sample_rate, bit_depth, total_ms, artist, album) = Self::read_flac_metadata(&path)?;
+
+        Some(AudioFile {
+            id: next_id(),
+            path,
+            filename,
+            sample_rate,
+            bit_depth,
+            file_size,
+            total_ms,
+            selected: true,
+            artist,
+            album,
+            cue_track: None,
+        })
+    }
+
+    /// Sakuplja jedan ili više `AudioFile`-ova iz date putanje:
+    /// - `.cue`  → razdvaja na pojedinačne numere
+    /// - `.flac` → ako postoji sibling `.cue` (jedan fajl album) razdvaja, inače jedna pesma
+    pub fn collect_from_path(path: PathBuf) -> Vec<AudioFile> {
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_lowercase());
+
+        match ext.as_deref() {
+            Some("cue") => {
+                if let Some(sheet) = CueSheet::from_path(&path) {
+                    let tracks = Self::expand_cue(&path, &sheet, None);
+                    if !tracks.is_empty() {
+                        return tracks;
+                    }
+                }
+                Vec::new()
+            }
+            Some("flac") => {
+                // Tražimo sibling CUE (album.flac → album.cue). Samo single-file CUE
+                // se automatski širi; multi-disc CUE korisnik dodaje direktno (.cue).
+                if let Some(cue_path) = cue_sheet::find_cue_for_flac(&path) {
+                    if let Some(sheet) = CueSheet::from_path(&cue_path) {
+                        if sheet.is_single_file() {
+                            let tracks = Self::expand_cue(&cue_path, &sheet, Some(&path));
+                            if !tracks.is_empty() {
+                                return tracks;
+                            }
+                        }
+                    }
+                }
+                Self::new(path).into_iter().collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Pravi po jedan `AudioFile` za svaku numeru CUE sheet-a.
+    /// `forced_source` se koristi za single-file CUE (stvarni .flac koji je korisnik dodao).
+    fn expand_cue(cue_path: &Path, sheet: &CueSheet, forced_source: Option<&Path>) -> Vec<AudioFile> {
+        let cue_dir = cue_path.parent().unwrap_or_else(|| Path::new("."));
+        let single = sheet.is_single_file();
+
+        // Keširamo metapodatke po izvornom fajlu (single-file CUE → čitamo jednom).
+        let mut meta_cache: HashMap<PathBuf, (u32, u8, u64, u64)> = HashMap::new();
+        let mut result = Vec::new();
+
+        for track in &sheet.tracks {
+            // Razrešavanje izvornog fajla za ovu numeru.
+            let source = if single {
+                match forced_source {
+                    Some(p) => p.to_path_buf(),
+                    None => match &track.file {
+                        Some(f) => match cue_sheet::resolve_file(cue_dir, f) {
+                            Some(p) => p,
+                            None => continue,
+                        },
+                        None => continue,
+                    },
+                }
+            } else {
+                match &track.file {
+                    Some(f) => match cue_sheet::resolve_file(cue_dir, f) {
+                        Some(p) => p,
+                        None => continue,
+                    },
+                    None => continue,
+                }
+            };
+
+            // Metapodaci izvornog fajla.
+            let (sample_rate, bit_depth, file_size, total_ms) =
+                match meta_cache.get(&source).copied() {
+                    Some(m) => m,
+                    None => {
+                        let file_size = std::fs::metadata(&source).map(|m| m.len()).unwrap_or(0);
+                        let (sr, bd, total_ms, _, _) =
+                            Self::read_flac_metadata(&source).unwrap_or((44100, 16, 0, None, None));
+                        let m = (sr, bd, file_size, total_ms);
+                        meta_cache.insert(source.clone(), m);
+                        m
+                    }
+                };
+
+            // Kraj poslednje numere: ako CUE ne zna, idemo do kraja fajla.
+            let end_ms = track.end_ms.or(if total_ms > 0 { Some(total_ms) } else { None });
+
+            // Procena veličine numere srazmerno trajanju (za info panel).
+            let track_size = match (end_ms, total_ms) {
+                (Some(end), total) if total > 0 => {
+                    let dur = end.saturating_sub(track.start_ms);
+                    ((file_size as u128 * dur as u128) / total as u128) as u64
+                }
+                _ => 0,
+            };
+
+            let mut cue_track = track.clone();
+            cue_track.end_ms = end_ms;
+
+            let filename = source
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Unknown")
+                .to_string();
+
+            result.push(AudioFile {
+                id: next_id(),
+                path: source,
+                filename,
+                sample_rate,
+                bit_depth,
+                file_size: track_size,
+                total_ms,
+                selected: true,
+                artist: track.performer.clone().or_else(|| sheet.performer.clone()),
+                album: sheet.title.clone(),
+                cue_track: Some(cue_track),
+            });
+        }
+
+        result
+    }
+
+    fn read_flac_metadata(
+        path: &PathBuf,
+    ) -> Option<(u32, u8, u64, Option<String>, Option<String>)> {
+        let tag = metaflac::Tag::read_from_path(path).ok()?;
+
+        let streaminfo = tag.get_streaminfo()?;
+        let sample_rate = streaminfo.sample_rate;
+        let bit_depth = streaminfo.bits_per_sample as u8;
+        let total_ms = if sample_rate > 0 {
+            streaminfo.total_samples * 1000 / sample_rate as u64
+        } else {
+            0
+        };
+
+        let mut artist = None;
+        let mut album = None;
+
+        if let Some(vorbis) = tag.vorbis_comments() {
+            artist = vorbis
+                .artist()
+                .and_then(|artists| artists.first().map(|s| s.to_string()));
+
+            album = vorbis
+                .album()
+                .and_then(|albums| albums.first().map(|s| s.to_string()));
+        }
+
+        Some((sample_rate, bit_depth, total_ms, artist, album))
+    }
+
+    /// Naziv za prikaz u listi: za CUE numeru "NN - Naslov", inače ime fajla.
+    pub fn display_name(&self) -> String {
+        if let Some(t) = &self.cue_track {
+            format!("{:02} - {}", t.number, t.title)
+        } else {
+            self.filename.clone()
+        }
+    }
+
+    /// Osnova imena izlaznog fajla (bez ekstenzije), očišćena za fajl-sistem.
+    pub fn output_stem(&self) -> String {
+        if let Some(t) = &self.cue_track {
+            format!("{:02} - {}", t.number, sanitize_filename(&t.title))
+        } else {
+            self.path
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "output".to_string())
+        }
+    }
+
+    pub fn format_size(&self) -> String {
+        // Za CUE numeru prikazujemo trajanje (tačnije i korisnije od procenjene veličine).
+        if let Some(t) = &self.cue_track {
+            if let Some(end) = t.end_ms {
+                return format_duration_ms(end.saturating_sub(t.start_ms));
+            }
+        }
+
+        const KB: u64 = 1024;
+        const MB: u64 = KB * 1024;
+        const GB: u64 = MB * 1024;
+
+        if self.file_size >= GB {
+            format!("{:.2} GB", self.file_size as f64 / GB as f64)
+        } else if self.file_size >= MB {
+            format!("{:.2} MB", self.file_size as f64 / MB as f64)
+        } else if self.file_size >= KB {
+            format!("{:.2} KB", self.file_size as f64 / KB as f64)
+        } else {
+            format!("{} B", self.file_size)
+        }
+    }
+
+    pub fn format_quality(&self) -> String {
+        format!(
+            "{}-bit / {:.1} kHz",
+            self.bit_depth,
+            self.sample_rate as f64 / 1000.0
+        )
+    }
+}
+
+fn format_duration_ms(ms: u64) -> String {
+    let total_secs = ms / 1000;
+    let mins = total_secs / 60;
+    let secs = total_secs % 60;
+    format!("{}:{:02}", mins, secs)
+}
+
+/// Uklanja znakove nedozvoljene u imenima fajlova.
+fn sanitize_filename(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            _ => c,
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}

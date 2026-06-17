@@ -1,0 +1,139 @@
+use gtk::prelude::*;
+use gtk::subclass::prelude::*;
+use gtk::{gio, glib};
+use libadwaita as adw;
+use libadwaita::prelude::*;
+use libadwaita::subclass::prelude::*;
+use std::rc::Rc;
+
+use crate::preferences::{apply_color_scheme, PreferencesWindow};
+use crate::settings::AppSettings;
+use crate::window::FlacsmithWindow;
+
+mod imp {
+    use super::*;
+
+    #[derive(Debug, Default)]
+    pub struct FlacsmithApplication {}
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for FlacsmithApplication {
+        const NAME: &'static str = "FlacsmithApplication";
+        type Type = super::FlacsmithApplication;
+        type ParentType = adw::Application;
+    }
+
+    impl ObjectImpl for FlacsmithApplication {}
+
+    impl ApplicationImpl for FlacsmithApplication {
+        fn activate(&self) {
+            let app = self.obj();
+
+            // Load settings and apply color scheme
+            let settings = AppSettings::load();
+            apply_color_scheme(settings.color_scheme);
+
+            // Load custom CSS
+            let provider = gtk::CssProvider::new();
+            provider.load_from_resource("/org/flacsmith/Flacsmith/style.css");
+
+            gtk::style_context_add_provider_for_display(
+                &gtk::gdk::Display::default().expect("Could not connect to a display."),
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+
+            let window = FlacsmithWindow::new(app.upcast_ref::<adw::Application>());
+            window.present();
+        }
+
+        fn startup(&self) {
+            self.parent_startup();
+
+            let app = self.obj();
+
+            // Setup preferences action
+            let preferences_action = gio::SimpleAction::new("preferences", None);
+            preferences_action.connect_activate(glib::clone!(
+                #[weak]
+                app,
+                move |_, _| {
+                    app.show_preferences();
+                }
+            ));
+            app.add_action(&preferences_action);
+
+            // Setup about action
+            let about_action = gio::SimpleAction::new("about", None);
+            about_action.connect_activate(glib::clone!(
+                #[weak]
+                app,
+                move |_, _| {
+                    app.show_about();
+                }
+            ));
+            app.add_action(&about_action);
+        }
+    }
+
+    impl GtkApplicationImpl for FlacsmithApplication {}
+    impl AdwApplicationImpl for FlacsmithApplication {}
+}
+
+glib::wrapper! {
+    pub struct FlacsmithApplication(ObjectSubclass<imp::FlacsmithApplication>)
+        @extends gio::Application, gtk::Application, adw::Application,
+        @implements gio::ActionMap, gio::ActionGroup;
+}
+
+impl FlacsmithApplication {
+    pub fn new(application_id: &str, flags: &gio::ApplicationFlags) -> Self {
+        glib::Object::builder()
+            .property("application-id", application_id)
+            .property("flags", flags)
+            .build()
+    }
+
+    fn show_preferences(&self) {
+        let window = self.active_window().unwrap();
+
+        // Load current settings
+        let settings = AppSettings::load();
+
+        let preferences = Rc::new(PreferencesWindow::new(&window, &settings));
+
+        // Save settings when dialog is closed
+        let prefs_clone = preferences.clone();
+        preferences.dialog.connect_closed(move |_| {
+            println!("Dialog closed, saving settings...");
+
+            // Get updated settings
+            let updated_settings = prefs_clone.to_settings();
+
+            println!("Settings to save: {:?}", updated_settings);
+
+            // Save to file
+            match updated_settings.save() {
+                Ok(_) => println!("Settings saved successfully"),
+                Err(e) => eprintln!("Failed to save settings: {}", e),
+            }
+        });
+
+        preferences.present(&window);
+    }
+
+    fn show_about(&self) {
+        let window = self.active_window().unwrap();
+
+        let about = adw::AboutDialog::builder()
+            .application_name("Flacsmith")
+            .application_icon("org.flacsmith.Flacsmith")
+            .version(crate::config::VERSION)
+            .developer_name("Claude and Miloš")
+            .copyright("© 2026 Claude and Miloš")
+            .license_type(gtk::License::MitX11)
+            .build();
+
+        about.present(Some(&window));
+    }
+}
