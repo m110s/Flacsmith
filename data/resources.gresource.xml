@@ -3,5 +3,6 @@
   <gresource prefix="/org/flacsmith/Flacsmith">
     <file compressed="true" preprocess="xml-stripblanks">ui/window.ui</file>
     <file>style.css</file>
+    <file>cover-placeholder.png</file>
   </gresource>
 </gresources>

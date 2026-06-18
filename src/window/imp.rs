@@ -49,9 +49,24 @@ pub struct FlacsmithWindow {
     #[template_child]
     pub album_header_box: TemplateChild<gtk::Box>,
     #[template_child]
+    pub album_info_box: TemplateChild<gtk::Box>,
+    #[template_child]
     pub album_artist_label: TemplateChild<gtk::Label>,
     #[template_child]
     pub album_title_label: TemplateChild<gtk::Label>,
+    #[template_child]
+    pub album_meta_label: TemplateChild<gtk::Label>,
+    #[template_child]
+    pub album_edit_button: TemplateChild<gtk::Button>,
+    #[template_child]
+    pub cover_button: TemplateChild<gtk::Button>,
+    #[template_child]
+    pub cover_picture: TemplateChild<gtk::Picture>,
+
+    /// Staged cover slike (putanja na disku); upisuje se u izlaz/originale tek na akciju.
+    pub cover_path: RefCell<Option<std::path::PathBuf>>,
+    /// Izvorni FLAC čiji embedovan cover koristimo (kad korisnik nije izabrao fajl).
+    pub cover_embedded_src: RefCell<Option<std::path::PathBuf>>,
 
     // Input Info rows
     #[template_child]
@@ -132,8 +147,15 @@ impl Default for FlacsmithWindow {
             conversion_engine: RefCell::new(None),
             toast_overlay: TemplateChild::default(),
             album_header_box: TemplateChild::default(),
+            album_info_box: TemplateChild::default(),
             album_artist_label: TemplateChild::default(),
             album_title_label: TemplateChild::default(),
+            album_meta_label: TemplateChild::default(),
+            album_edit_button: TemplateChild::default(),
+            cover_button: TemplateChild::default(),
+            cover_picture: TemplateChild::default(),
+            cover_path: RefCell::new(None),
+            cover_embedded_src: RefCell::new(None),
             input_tracks_row: TemplateChild::default(),
             input_duration_row: TemplateChild::default(),
             input_size_row: TemplateChild::default(),

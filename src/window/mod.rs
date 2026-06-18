@@ -65,6 +65,7 @@ impl FlacsmithWindow {
         // Setup Drag and Drop
         self.setup_drag_and_drop();
         self.setup_album_header_dnd();
+        self.setup_cover();
 
         // Setup profile selection
         self.setup_profile_selection();
@@ -253,6 +254,11 @@ impl FlacsmithWindow {
         while let Some(row) = imp.file_list.first_child() {
             imp.file_list.remove(&row);
         }
+
+        // Reset cover (staged za prethodni album)
+        imp.cover_path.replace(None);
+        imp.cover_embedded_src.replace(None);
+        self.update_cover_display();
 
         // Switch back to empty state
         imp.content_stack.set_visible_child_name("empty");
@@ -580,28 +586,68 @@ impl FlacsmithWindow {
 
     fn update_album_header(&self) {
         let imp = self.imp();
-        let audio_files = imp.audio_files.borrow();
 
-        if audio_files.is_empty() {
-            imp.album_header_box.set_visible(false);
-            return;
-        }
+        let (album, artist, format, count, album_dir) = {
+            let audio_files = imp.audio_files.borrow();
 
-        // Get artist and album from first file's tags
-        if let Some(first_file) = audio_files.first() {
-            let artist = first_file
+            if audio_files.is_empty() {
+                imp.album_header_box.set_visible(false);
+                return;
+            }
+
+            let first = audio_files.first().unwrap();
+            let artist = first
                 .artist
                 .clone()
                 .unwrap_or_else(|| "Unknown Artist".to_string());
-            let album = first_file
+            let album = first
                 .album
                 .clone()
                 .unwrap_or_else(|| "Unknown Album".to_string());
+            let format = format!(
+                "{}-bit / {:.1} kHz",
+                first.bit_depth,
+                first.sample_rate as f64 / 1000.0
+            );
+            let count = audio_files.len();
+            let album_dir = first.path.parent().map(|p| p.to_path_buf());
+            (album, artist, format, count, album_dir)
+        };
 
-            imp.album_artist_label.set_label(&artist);
-            imp.album_title_label.set_label(&album);
-            imp.album_header_box.set_visible(true);
+        // Album naslov gore (krupno), artist ispod, treća linija: broj numera + format.
+        imp.album_title_label.set_label(&album);
+        imp.album_artist_label.set_label(&artist);
+        let tracks_word = if count == 1 { "track" } else { "tracks" };
+        imp.album_meta_label
+            .set_label(&format!("{} {} · {}", count, tracks_word, format));
+
+        imp.album_header_box.set_visible(true);
+
+        // Cover prioritet: embedovan u FLAC-u → cover.jpg u folderu → placeholder.
+        // (Ručni izbor korisnika postavlja cover_path i pobeđuje sve.)
+        if imp.cover_path.borrow().is_none() && imp.cover_embedded_src.borrow().is_none() {
+            if let Some(src) = self.find_embedded_cover_source() {
+                imp.cover_embedded_src.replace(Some(src));
+            } else if let Some(dir) = album_dir {
+                self.auto_detect_cover(&dir);
+            }
         }
+        self.update_cover_display();
+    }
+
+    /// Prvi učitani FLAC koji ima embedovan cover (dedup po putanji).
+    fn find_embedded_cover_source(&self) -> Option<PathBuf> {
+        let audio_files = self.imp().audio_files.borrow();
+        let mut seen = std::collections::HashSet::new();
+        for af in audio_files.iter() {
+            if !seen.insert(af.path.clone()) {
+                continue;
+            }
+            if af.has_embedded_cover {
+                return Some(af.path.clone());
+            }
+        }
+        None
     }
 
     fn update_conversion_info(&self) {
@@ -786,20 +832,20 @@ impl FlacsmithWindow {
         let drop_target =
             gtk::DropTarget::new(gio::File::static_type(), gtk::gdk::DragAction::COPY);
 
-        // Store reference to album_header_box for CSS class manipulation
-        let header_box = imp.album_header_box.clone();
+        // Drop-zona za NOV album je samo info deo (desno od covera); cover ima svoj image-drop.
+        let header_box = imp.album_info_box.clone();
 
         drop_target.connect_accept(move |_target, _drop| {
             header_box.add_css_class("drop-active");
             true
         });
 
-        let header_box_leave = imp.album_header_box.clone();
+        let header_box_leave = imp.album_info_box.clone();
         drop_target.connect_leave(move |_target| {
             header_box_leave.remove_css_class("drop-active");
         });
 
-        let header_box_drop = imp.album_header_box.clone();
+        let header_box_drop = imp.album_info_box.clone();
         drop_target.connect_drop(glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -829,7 +875,186 @@ impl FlacsmithWindow {
             }
         ));
 
-        imp.album_header_box.add_controller(drop_target);
+        imp.album_info_box.add_controller(drop_target);
+    }
+
+    /// Cover thumbnail: klik za izbor slike + drop slike. Stage-uje cover u memoriji.
+    fn setup_cover(&self) {
+        let imp = self.imp();
+
+        // Klik → izbor slike
+        imp.cover_button.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.open_cover_chooser();
+            }
+        ));
+
+        // Drop slike na cover
+        let drop_target =
+            gtk::DropTarget::new(gio::File::static_type(), gtk::gdk::DragAction::COPY);
+
+        let cover_btn = imp.cover_button.clone();
+        drop_target.connect_accept(move |_target, _drop| {
+            cover_btn.add_css_class("drop-active");
+            true
+        });
+
+        let cover_btn_leave = imp.cover_button.clone();
+        drop_target.connect_leave(move |_target| {
+            cover_btn_leave.remove_css_class("drop-active");
+        });
+
+        let cover_btn_drop = imp.cover_button.clone();
+        drop_target.connect_drop(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            #[upgrade_or]
+            false,
+            move |_target, value, _x, _y| {
+                cover_btn_drop.remove_css_class("drop-active");
+                if let Ok(file) = value.get::<gio::File>() {
+                    if let Some(path) = file.path() {
+                        if is_image_file(&path) {
+                            window.set_cover(path);
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
+        ));
+
+        imp.cover_button.add_controller(drop_target);
+
+        // Edit dugme — dialog dolazi u Fazi 2.
+        imp.album_edit_button.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                let toast = adw::Toast::new("Album tag editing coming soon");
+                toast.set_timeout(3);
+                window.imp().toast_overlay.add_toast(toast);
+            }
+        ));
+    }
+
+    fn open_cover_chooser(&self) {
+        let file_chooser = gtk::FileChooserNative::new(
+            Some("Choose Cover Image"),
+            Some(self),
+            gtk::FileChooserAction::Open,
+            Some("Select"),
+            Some("Cancel"),
+        );
+
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("Images"));
+        filter.add_mime_type("image/*");
+        for p in ["*.jpg", "*.jpeg", "*.png", "*.webp", "*.bmp", "*.gif"] {
+            filter.add_pattern(p);
+        }
+        file_chooser.add_filter(&filter);
+        file_chooser.set_filter(&filter);
+
+        file_chooser.connect_response(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |dialog, response| {
+                if response == gtk::ResponseType::Accept {
+                    if let Some(file) = dialog.file() {
+                        if let Some(path) = file.path() {
+                            window.set_cover(path);
+                        }
+                    }
+                }
+            }
+        ));
+
+        file_chooser.show();
+    }
+
+    /// Postavlja cover sliku (staged u memoriji) i prikazuje thumbnail.
+    fn set_cover(&self, path: PathBuf) {
+        let imp = self.imp();
+        match gtk::gdk::Texture::from_file(&gio::File::for_path(&path)) {
+            Ok(texture) => {
+                imp.cover_picture.set_paintable(Some(&texture));
+                imp.cover_path.replace(Some(path));
+                // Ručni izbor pobeđuje embedovan cover.
+                imp.cover_embedded_src.replace(None);
+            }
+            Err(e) => {
+                let toast = adw::Toast::new(&format!("Could not load image: {}", e));
+                toast.set_timeout(4);
+                imp.toast_overlay.add_toast(toast);
+            }
+        }
+    }
+
+    /// Osvežava prikaz covera: učitana slika ili placeholder ikona.
+    fn update_cover_display(&self) {
+        let imp = self.imp();
+
+        // 1. Ručno izabrana slika (fajl)
+        if let Some(p) = imp.cover_path.borrow().clone() {
+            if let Ok(texture) = gtk::gdk::Texture::from_file(&gio::File::for_path(&p)) {
+                imp.cover_picture.set_paintable(Some(&texture));
+                return;
+            }
+        }
+
+        // 2. Embedovan cover iz FLAC-a
+        if let Some(src) = imp.cover_embedded_src.borrow().clone() {
+            if let Some(bytes) = AudioFile::read_embedded_cover(&src) {
+                if let Some(texture) = texture_from_bytes(bytes) {
+                    imp.cover_picture.set_paintable(Some(&texture));
+                    return;
+                }
+            }
+        }
+
+        // 3. Default placeholder
+        self.set_cover_placeholder();
+    }
+
+    fn set_cover_placeholder(&self) {
+        let imp = self.imp();
+        let texture = gtk::gdk::Texture::from_resource(
+            "/org/flacsmith/Flacsmith/cover-placeholder.png",
+        );
+        imp.cover_picture.set_paintable(Some(&texture));
+    }
+
+    /// Traži cover sliku u folderu albuma (cover.jpg / folder.jpg / front.jpg ...).
+    fn auto_detect_cover(&self, dir: &std::path::Path) {
+        const NAMES: [&str; 4] = ["cover", "folder", "front", "album"];
+        const EXTS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            // Sakupljamo imena malim slovima radi case-insensitive poređenja.
+            let files: Vec<(std::path::PathBuf, String, String)> = entries
+                .flatten()
+                .filter_map(|e| {
+                    let p = e.path();
+                    let stem = p.file_stem()?.to_str()?.to_lowercase();
+                    let ext = p.extension()?.to_str()?.to_lowercase();
+                    Some((p, stem, ext))
+                })
+                .collect();
+
+            for name in NAMES {
+                for ext in EXTS {
+                    if let Some((p, _, _)) =
+                        files.iter().find(|(_, s, e)| s == name && e == ext)
+                    {
+                        self.set_cover(p.clone());
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     fn clear_all_files(&self) {
@@ -845,6 +1070,11 @@ impl FlacsmithWindow {
 
         // Hide album header
         imp.album_header_box.set_visible(false);
+
+        // Reset cover staged za prethodni album (sledeći album radi auto-detekciju)
+        imp.cover_path.replace(None);
+        imp.cover_embedded_src.replace(None);
+        self.update_cover_display();
 
         // Update buttons
         self.update_button_states();
@@ -925,6 +1155,26 @@ fn is_supported_input(path: &std::path::Path) -> bool {
             .map(|s| s.to_lowercase())
             .as_deref(),
         Some("flac") | Some("cue")
+    )
+}
+
+/// Pravi `GdkTexture` iz bytes-a slike (npr. embedovan cover) preko Pixbuf-a.
+fn texture_from_bytes(data: Vec<u8>) -> Option<gtk::gdk::Texture> {
+    let bytes = glib::Bytes::from_owned(data);
+    let stream = gio::MemoryInputStream::from_bytes(&bytes);
+    let pixbuf =
+        gtk::gdk_pixbuf::Pixbuf::from_stream(&stream, gio::Cancellable::NONE).ok()?;
+    Some(gtk::gdk::Texture::for_pixbuf(&pixbuf))
+}
+
+/// `true` za slike koje prihvatamo kao cover.
+fn is_image_file(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_lowercase())
+            .as_deref(),
+        Some("jpg") | Some("jpeg") | Some("png") | Some("webp") | Some("bmp") | Some("gif")
     )
 }
 

@@ -25,6 +25,8 @@ pub struct AudioFile {
     pub selected: bool,
     pub artist: Option<String>,
     pub album: Option<String>,
+    /// `true` ako izvorni FLAC sadrži embedovan cover (PICTURE blok).
+    pub has_embedded_cover: bool,
     /// Prisutno ako je ovaj red jedna numera iz CUE albuma.
     pub cue_track: Option<CueTrack>,
 }
@@ -38,7 +40,8 @@ impl AudioFile {
             .to_string();
 
         let file_size = std::fs::metadata(&path).ok()?.len();
-        let (sample_rate, bit_depth, total_ms, artist, album) = Self::read_flac_metadata(&path)?;
+        let (sample_rate, bit_depth, total_ms, has_cover, artist, album) =
+            Self::read_flac_metadata(&path)?;
 
         Some(AudioFile {
             id: next_id(),
@@ -51,6 +54,7 @@ impl AudioFile {
             selected: true,
             artist,
             album,
+            has_embedded_cover: has_cover,
             cue_track: None,
         })
     }
@@ -100,7 +104,7 @@ impl AudioFile {
         let single = sheet.is_single_file();
 
         // Keširamo metapodatke po izvornom fajlu (single-file CUE → čitamo jednom).
-        let mut meta_cache: HashMap<PathBuf, (u32, u8, u64, u64)> = HashMap::new();
+        let mut meta_cache: HashMap<PathBuf, (u32, u8, u64, u64, bool)> = HashMap::new();
         let mut result = Vec::new();
 
         for track in &sheet.tracks {
@@ -127,14 +131,14 @@ impl AudioFile {
             };
 
             // Metapodaci izvornog fajla.
-            let (sample_rate, bit_depth, file_size, total_ms) =
+            let (sample_rate, bit_depth, file_size, total_ms, has_cover) =
                 match meta_cache.get(&source).copied() {
                     Some(m) => m,
                     None => {
                         let file_size = std::fs::metadata(&source).map(|m| m.len()).unwrap_or(0);
-                        let (sr, bd, total_ms, _, _) =
-                            Self::read_flac_metadata(&source).unwrap_or((44100, 16, 0, None, None));
-                        let m = (sr, bd, file_size, total_ms);
+                        let (sr, bd, total_ms, has_cover, _, _) = Self::read_flac_metadata(&source)
+                            .unwrap_or((44100, 16, 0, false, None, None));
+                        let m = (sr, bd, file_size, total_ms, has_cover);
                         meta_cache.insert(source.clone(), m);
                         m
                     }
@@ -172,6 +176,7 @@ impl AudioFile {
                 selected: true,
                 artist: track.performer.clone().or_else(|| sheet.performer.clone()),
                 album: sheet.title.clone(),
+                has_embedded_cover: has_cover,
                 cue_track: Some(cue_track),
             });
         }
@@ -181,7 +186,7 @@ impl AudioFile {
 
     fn read_flac_metadata(
         path: &PathBuf,
-    ) -> Option<(u32, u8, u64, Option<String>, Option<String>)> {
+    ) -> Option<(u32, u8, u64, bool, Option<String>, Option<String>)> {
         let tag = metaflac::Tag::read_from_path(path).ok()?;
 
         let streaminfo = tag.get_streaminfo()?;
@@ -192,6 +197,8 @@ impl AudioFile {
         } else {
             0
         };
+
+        let has_cover = tag.pictures().next().is_some();
 
         let mut artist = None;
         let mut album = None;
@@ -206,7 +213,14 @@ impl AudioFile {
                 .and_then(|albums| albums.first().map(|s| s.to_string()));
         }
 
-        Some((sample_rate, bit_depth, total_ms, artist, album))
+        Some((sample_rate, bit_depth, total_ms, has_cover, artist, album))
+    }
+
+    /// Čita bytes prvog embedovanog cover-a iz FLAC-a (PICTURE blok).
+    pub fn read_embedded_cover(path: &Path) -> Option<Vec<u8>> {
+        let tag = metaflac::Tag::read_from_path(path).ok()?;
+        let picture = tag.pictures().next()?;
+        Some(picture.data.clone())
     }
 
     /// Naziv za prikaz u listi: za CUE numeru "NN - Naslov", inače ime fajla.

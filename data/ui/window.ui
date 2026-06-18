@@ -512,89 +512,108 @@
                                                                                             name="spacing"
                                                                                         >12</property>
 
-                                            <!-- ← DODAJ ALBUM HEADER OVDE -->
+                                            <!-- ← ALBUM HEADER (cover-drop + new-album-drop) -->
                                             <child>
-                                              <object
-                                                                                                class="GtkBox"
-                                                                                                id="album_header_box"
-                                                                                            >
-                                                <property
-                                                                                                    name="orientation"
-                                                                                                >vertical</property>
-                                                <property
-                                                                                                    name="spacing"
-                                                                                                >6</property>
-                                                <property
-                                                                                                    name="margin-bottom"
-                                                                                                >6</property>
-                                                <property
-                                                                                                    name="visible"
-                                                                                                >false</property>
+                                              <object class="GtkBox" id="album_header_box">
+                                                <property name="orientation">horizontal</property>
+                                                <property name="spacing">8</property>
+                                                <property name="visible">false</property>
+                                                <property name="margin-top">20</property>
+                                                <property name="margin-bottom">20</property>
+                                                <property name="margin-start">20</property>
+                                                <property name="margin-end">20</property>
                                                 <style>
                                                   <class name="card" />
-                                                  <class
-                                                                                                        name="album-header-dnd"
-                                                                                                    />  <!-- ← DODAJ -->
                                                 </style>
 
+                                                <!-- Cover thumbnail: image drop + click -->
                                                 <child>
-                                                  <object class="GtkBox">
-                                                    <property
-                                                                                                            name="orientation"
-                                                                                                        >vertical</property>
-                                                    <property
-                                                                                                            name="margin-top"
-                                                                                                        >16</property>
-                                                    <property
-                                                                                                            name="margin-bottom"
-                                                                                                        >16</property>
-                                                    <property
-                                                                                                            name="margin-start"
-                                                                                                        >16</property>
-                                                    <property
-                                                                                                            name="margin-end"
-                                                                                                        >16</property>
-                                                    <property
-                                                                                                            name="spacing"
-                                                                                                        >4</property>
-
-                                                    <child>
-                                                      <object
-                                                                                                                class="GtkLabel"
-                                                                                                                id="album_artist_label"
-                                                                                                            >
-                                                        <property
-                                                                                                                    name="halign"
-                                                                                                                >start</property>
-                                                        <property
-                                                                                                                    name="ellipsize"
-                                                                                                                >end</property>
+                                                  <object class="GtkButton" id="cover_button">
+                                                    <property name="valign">center</property>
+                                                    <property name="tooltip-text">Click or drop an image to set cover art</property>
+                                                    <style>
+                                                      <class name="flat" />
+                                                      <class name="cover-button" />
+                                                    </style>
+                                                    <property name="child">
+                                                      <object class="GtkFrame" id="cover_frame">
                                                         <style>
-                                                          <class
-                                                                                                                        name="title-4"
-                                                                                                                    />
+                                                          <class name="cover-frame" />
                                                         </style>
+                                                        <property name="child">
+                                                          <object class="GtkPicture" id="cover_picture">
+                                                            <property name="width-request">128</property>
+                                                            <property name="height-request">128</property>
+                                                            <property name="content-fit">contain</property>
+                                                          </object>
+                                                        </property>
                                                       </object>
-                                                    </child>
+                                                    </property>
+                                                  </object>
+                                                </child>
 
-                                                    <child>
-                                                      <object
-                                                                                                                class="GtkLabel"
-                                                                                                                id="album_title_label"
-                                                                                                            >
-                                                        <property
-                                                                                                                    name="halign"
-                                                                                                                >start</property>
-                                                        <property
-                                                                                                                    name="ellipsize"
-                                                                                                                >end</property>
+                                                <!-- Album info (new-album drop area) with edit button overlaid -->
+                                                <child>
+                                                  <object class="GtkOverlay">
+                                                    <property name="hexpand">true</property>
+                                                    <property name="child">
+                                                      <object class="GtkBox" id="album_info_box">
+                                                        <property name="orientation">vertical</property>
+                                                        <property name="hexpand">true</property>
                                                         <style>
-                                                          <class
-                                                                                                                        name="heading"
-                                                                                                                    />
-                                                          <class
-                                                                                                                        name="dim-label"
-                                                                                                                    />
+                                                          <class name="album-header-dnd" />
+                                                        </style>
+                                                        <child>
+                                                          <object class="GtkBox">
+                                                            <property name="orientation">vertical</property>
+                                                            <property name="halign">center</property>
+                                                            <property name="valign">center</property>
+                                                            <property name="vexpand">true</property>
+                                                            <property name="spacing">4</property>
+                                                            <child>
+                                                              <object class="GtkLabel" id="album_title_label">
+                                                                <property name="halign">center</property>
+                                                                <property name="ellipsize">end</property>
+                                                                <style>
+                                                                  <class name="title-2" />
+                                                                </style>
+                                                              </object>
+                                                            </child>
+                                                            <child>
+                                                              <object class="GtkLabel" id="album_artist_label">
+                                                                <property name="halign">center</property>
+                                                                <property name="ellipsize">end</property>
+                                                                <style>
+                                                                  <class name="title-4" />
+                                                                  <class name="dim-label" />
+                                                                </style>
+                                                              </object>
+                                                            </child>
+                                                            <child>
+                                                              <object class="GtkLabel" id="album_meta_label">
+                                                                <property name="halign">center</property>
+                                                                <property name="ellipsize">end</property>
+                                                                <style>
+                                                                  <class name="body" />
+                                                                  <class name="dim-label" />
+                                                                </style>
+                                                              </object>
+                                                            </child>
+                                                          </object>
+                                                        </child>
+                                                      </object>
+                                                    </property>
+                                                    <child type="overlay">
+                                                      <object class="GtkButton" id="album_edit_button">
+                                                        <property name="halign">end</property>
+                                                        <property name="valign">start</property>
+                                                        <property name="margin-top">4</property>
+                                                        <property name="margin-end">4</property>
+                                                        <property name="icon-name">document-edit-symbolic</property>
+                                                        <property name="tooltip-text">Edit album info</property>
+                                                        <style>
+                                                          <class name="flat" />
+                                                          <class name="circular" />
                                                         </style>
                                                       </object>
                                                     </child>
