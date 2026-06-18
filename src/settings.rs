@@ -11,6 +11,14 @@ pub enum ColorScheme {
     Dark,
 }
 
+fn default_window_width() -> i32 {
+    870
+}
+
+fn default_window_height() -> i32 {
+    900
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub output_directory: Option<String>,
@@ -18,6 +26,12 @@ pub struct AppSettings {
     pub thread_count: u32,
     #[serde(default)]
     pub color_scheme: ColorScheme,
+    #[serde(default = "default_window_width")]
+    pub window_width: i32,
+    #[serde(default = "default_window_height")]
+    pub window_height: i32,
+    #[serde(default)]
+    pub window_maximized: bool,
 }
 
 impl Default for AppSettings {
@@ -27,6 +41,9 @@ impl Default for AppSettings {
             delete_originals: false,
             thread_count: num_cpus::get() as u32,
             color_scheme: ColorScheme::Auto,
+            window_width: default_window_width(),
+            window_height: default_window_height(),
+            window_maximized: false,
         }
     }
 }

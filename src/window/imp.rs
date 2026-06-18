@@ -1,5 +1,7 @@
 use crate::conversion::ConversionEngine;
 use crate::models::{AudioFile, ConversionProfile};
+use crate::settings::AppSettings;
+use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{glib, CompositeTemplate};
 use libadwaita as adw;
@@ -119,8 +121,31 @@ impl ObjectImpl for FlacsmithWindow {
     fn constructed(&self) {
         self.parent_constructed();
 
-        // Setup UI after construction
         let obj = self.obj();
+
+        // Vrati poslednje dimenzije prozora.
+        let settings = AppSettings::load();
+        obj.set_default_size(settings.window_width, settings.window_height);
+        if settings.window_maximized {
+            obj.maximize();
+        }
+
+        // Sačuvaj dimenzije pri zatvaranju (load→modify→save da ne pregazimo ostalo).
+        obj.connect_close_request(|win| {
+            let mut settings = AppSettings::load();
+            settings.window_maximized = win.is_maximized();
+            let (w, h) = win.default_size();
+            if w > 0 && h > 0 {
+                settings.window_width = w;
+                settings.window_height = h;
+            }
+            if let Err(e) = settings.save() {
+                eprintln!("Failed to save window size: {}", e);
+            }
+            glib::Propagation::Proceed
+        });
+
+        // Setup UI after construction
         obj.setup_callbacks();
     }
 }

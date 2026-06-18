@@ -227,16 +227,18 @@ impl PreferencesWindow {
     }
 
     pub fn to_settings(&self) -> AppSettings {
-        AppSettings {
-            output_directory: self
-                .output_directory
-                .borrow()
-                .as_ref()
-                .map(|p| p.to_string_lossy().to_string()),
-            delete_originals: self.delete_originals_switch.is_active(),
-            thread_count: self.thread_count_spin.value() as u32,
-            color_scheme: self.color_scheme.get(),
-        }
+        // Krećemo od postojećih da sačuvamo polja kojima Preferences ne upravlja
+        // (npr. dimenzije prozora).
+        let mut settings = AppSettings::load();
+        settings.output_directory = self
+            .output_directory
+            .borrow()
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string());
+        settings.delete_originals = self.delete_originals_switch.is_active();
+        settings.thread_count = self.thread_count_spin.value() as u32;
+        settings.color_scheme = self.color_scheme.get();
+        settings
     }
 }
 
