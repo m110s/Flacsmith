@@ -8,6 +8,17 @@ use libadwaita as adw;
 use libadwaita::subclass::prelude::*;
 use std::cell::RefCell;
 
+/// Widgeti slide-in editor panela (album-level polja + kontejner za per-track redove).
+#[derive(Debug, Clone)]
+pub struct EditorPanel {
+    pub split: adw::OverlaySplitView,
+    pub album_row: adw::EntryRow,
+    pub artist_row: adw::EntryRow,
+    pub year_row: adw::EntryRow,
+    pub genre_row: adw::EntryRow,
+    pub tracks_list: gtk::ListBox,
+}
+
 #[derive(Debug, CompositeTemplate)]
 #[template(resource = "/org/flacsmith/Flacsmith/ui/window.ui")]
 pub struct FlacsmithWindow {
@@ -32,6 +43,9 @@ pub struct FlacsmithWindow {
 
     #[template_child]
     pub convert_button: TemplateChild<gtk::Button>,
+
+    #[template_child]
+    pub write_tags_button: TemplateChild<gtk::Button>,
 
     #[template_child]
     pub progress_box: TemplateChild<gtk::Box>,
@@ -63,12 +77,19 @@ pub struct FlacsmithWindow {
     #[template_child]
     pub cover_button: TemplateChild<gtk::Button>,
     #[template_child]
-    pub cover_picture: TemplateChild<gtk::Picture>,
+    pub cover_picture: TemplateChild<gtk::Image>,
 
     /// Staged cover slike (putanja na disku); upisuje se u izlaz/originale tek na akciju.
     pub cover_path: RefCell<Option<std::path::PathBuf>>,
     /// Izvorni FLAC čiji embedovan cover koristimo (kad korisnik nije izabrao fajl).
     pub cover_embedded_src: RefCell<Option<std::path::PathBuf>>,
+
+    /// Slide-in editor panel (kreiran u constructed, obmotava glavni sadržaj).
+    pub editor: RefCell<Option<EditorPanel>>,
+    /// Per-track redovi u editoru: (id pesme, entry za broj, entry za naziv).
+    pub editor_track_rows: RefCell<Vec<(u64, gtk::Entry, adw::EntryRow)>>,
+    /// Snapshot originalnih tagova (po id-u) za "Reset Tags".
+    pub original_files: RefCell<std::collections::HashMap<u64, AudioFile>>,
 
     // Input Info rows
     #[template_child]
@@ -165,6 +186,7 @@ impl Default for FlacsmithWindow {
             file_list: TemplateChild::default(),
             remove_files_button: TemplateChild::default(),
             convert_button: TemplateChild::default(),
+            write_tags_button: TemplateChild::default(),
             progress_box: TemplateChild::default(),
             progress_bar: TemplateChild::default(),
             current_file_label: TemplateChild::default(),
@@ -181,6 +203,9 @@ impl Default for FlacsmithWindow {
             cover_picture: TemplateChild::default(),
             cover_path: RefCell::new(None),
             cover_embedded_src: RefCell::new(None),
+            editor: RefCell::new(None),
+            editor_track_rows: RefCell::new(Vec::new()),
+            original_files: RefCell::new(std::collections::HashMap::new()),
             input_tracks_row: TemplateChild::default(),
             input_duration_row: TemplateChild::default(),
             input_size_row: TemplateChild::default(),

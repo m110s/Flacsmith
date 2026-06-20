@@ -8,7 +8,7 @@ use crate::settings::AppSettings;
 use gtk::subclass::prelude::*;
 use gtk::{gio, glib, prelude::*};
 use libadwaita as adw;
-use libadwaita::prelude::{ActionRowExt, PreferencesRowExt};
+use libadwaita::prelude::*;
 use std::path::PathBuf;
 
 glib::wrapper! {
@@ -62,10 +62,20 @@ impl FlacsmithWindow {
             }
         ));
 
+        // Write Tags button clicked
+        imp.write_tags_button.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.write_tags_to_originals();
+            }
+        ));
+
         // Setup Drag and Drop
         self.setup_drag_and_drop();
         self.setup_album_header_dnd();
         self.setup_cover();
+        self.setup_editor_panel();
 
         // Setup profile selection
         self.setup_profile_selection();
@@ -226,6 +236,10 @@ impl FlacsmithWindow {
                     ));
 
                     imp.file_list.append(&file_row);
+                    // Snapshot originalnih tagova za "Reset Tags".
+                    imp.original_files
+                        .borrow_mut()
+                        .insert(audio_file.id, audio_file.clone());
                     audio_files.push(audio_file);
                 }
             }
@@ -233,6 +247,7 @@ impl FlacsmithWindow {
 
         // Switch to files view
         imp.content_stack.set_visible_child_name("files");
+        imp.write_tags_button.set_sensitive(true);
 
         // Update button states
         self.update_button_states();
@@ -242,6 +257,7 @@ impl FlacsmithWindow {
 
         // Update conversion info
         self.update_conversion_info();
+        self.update_write_tags_state();
     }
 
     fn remove_all_files(&self) {
@@ -249,6 +265,7 @@ impl FlacsmithWindow {
 
         // Clear audio files vector
         imp.audio_files.borrow_mut().clear();
+        imp.original_files.borrow_mut().clear();
 
         // Remove all rows from list
         while let Some(row) = imp.file_list.first_child() {
@@ -266,6 +283,7 @@ impl FlacsmithWindow {
         // Disable buttons
         imp.remove_files_button.set_sensitive(false);
         imp.convert_button.set_sensitive(false);
+        imp.write_tags_button.set_sensitive(false);
 
         // Reset conversion info
         self.update_conversion_info();
@@ -438,6 +456,7 @@ impl FlacsmithWindow {
             let mut audio_files = imp.audio_files.borrow_mut();
             audio_files.retain(|af| af.id != id);
         }
+        imp.original_files.borrow_mut().remove(&id);
 
         // Find the parent row in the ListBox and remove it
         if let Some(parent) = file_row.parent() {
@@ -449,6 +468,7 @@ impl FlacsmithWindow {
             imp.content_stack.set_visible_child_name("empty");
             imp.remove_files_button.set_sensitive(false);
             imp.convert_button.set_sensitive(false);
+            imp.write_tags_button.set_sensitive(false);
         } else {
             self.update_button_states();
         }
@@ -513,6 +533,135 @@ impl FlacsmithWindow {
 
         println!("Found {} selected files", selected.len());
         selected
+    }
+
+    /// Da li ima izmena koje se mogu upisati u originale (tagovi vs snapshot, ili nov cover).
+    fn has_unsaved_tag_changes(&self) -> bool {
+        let imp = self.imp();
+        // Nov cover iz fajla/foldera (embedded izvor se ne računa — već je u fajlu).
+        if imp.cover_path.borrow().is_some() {
+            return true;
+        }
+        let files = imp.audio_files.borrow();
+        let snapshot = imp.original_files.borrow();
+        for f in files.iter() {
+            let orig = match snapshot.get(&f.id) {
+                Some(o) => o,
+                None => continue,
+            };
+            if f.album != orig.album
+                || f.album_artist != orig.album_artist
+                || f.year != orig.year
+                || f.genre != orig.genre
+            {
+                return true;
+            }
+            // Per-track se piše samo za pojedinačne fajlove (CUE = jedan fajl).
+            if f.cue_track.is_none()
+                && (f.title != orig.title
+                    || f.track_number != orig.track_number
+                    || f.artist != orig.artist)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Zeleno + aktivno kad ima šta da se upiše u original; inače sivo i isključeno.
+    fn update_write_tags_state(&self) {
+        let btn = &self.imp().write_tags_button;
+        let dirty = self.has_unsaved_tag_changes();
+        btn.set_sensitive(dirty);
+        if dirty {
+            btn.add_css_class("write-tags-dirty");
+        } else {
+            btn.remove_css_class("write-tags-dirty");
+        }
+    }
+
+    /// Upiše trenutne (Apply-ovane) tagove + cover u ORIGINALNE FLAC fajlove.
+    /// Radi u pozadini (može pisati cover u više fajlova) + toast po završetku.
+    fn write_tags_to_originals(&self) {
+        let imp = self.imp();
+        let files: Vec<AudioFile> = imp.audio_files.borrow().clone();
+        if files.is_empty() {
+            return;
+        }
+
+        // Razreši cover bajtove (fajl ili embedovan izvor).
+        let cover: Option<Vec<u8>> = if let Some(p) = imp.cover_path.borrow().clone() {
+            std::fs::read(&p).ok()
+        } else if let Some(src) = imp.cover_embedded_src.borrow().clone() {
+            AudioFile::read_embedded_cover(&src)
+        } else {
+            None
+        };
+
+        let wrote_cover = cover.is_some();
+        imp.write_tags_button.set_sensitive(false);
+        let toast = adw::Toast::new("Writing tags…");
+        toast.set_timeout(2);
+        imp.toast_overlay.add_toast(toast);
+
+        let result = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let result_thread = std::sync::Arc::clone(&result);
+        std::thread::spawn(move || {
+            let r = write_album_tags(files, cover);
+            *result_thread.lock().unwrap() = Some(r);
+        });
+
+        glib::timeout_add_local(
+            std::time::Duration::from_millis(150),
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                #[upgrade_or]
+                glib::ControlFlow::Break,
+                move || {
+                    let res = result.lock().unwrap().take();
+                    match res {
+                        None => glib::ControlFlow::Continue,
+                        Some(r) => {
+                            let imp = window.imp();
+                            imp.write_tags_button.set_sensitive(true);
+                            let msg = match r {
+                                Ok(n) => {
+                                    // Originali sad sadrže staged tagove+cover → osveži baseline
+                                    // (dugme prestaje da bude zeleno).
+                                    {
+                                        let files = imp.audio_files.borrow();
+                                        let mut snap = imp.original_files.borrow_mut();
+                                        snap.clear();
+                                        for f in files.iter() {
+                                            snap.insert(f.id, f.clone());
+                                        }
+                                    }
+                                    if wrote_cover {
+                                        let first =
+                                            imp.audio_files.borrow().first().map(|f| f.path.clone());
+                                        imp.cover_path.replace(None);
+                                        imp.cover_embedded_src.replace(first);
+                                        window.update_cover_display();
+                                    }
+                                    window.update_write_tags_state();
+                                    format!(
+                                        "Wrote tags to {} file{}",
+                                        n,
+                                        if n == 1 { "" } else { "s" }
+                                    )
+                                }
+                                Err(e) => format!("Failed to write tags — {}", e),
+                            };
+                            let toast = adw::Toast::new(&msg);
+                            toast.set_timeout(4);
+                            imp.toast_overlay.add_toast(toast);
+                            glib::ControlFlow::Break
+                        }
+                    }
+                }
+            ),
+        );
     }
 
     fn setup_drag_and_drop(&self) {
@@ -597,8 +746,9 @@ impl FlacsmithWindow {
 
             let first = audio_files.first().unwrap();
             let artist = first
-                .artist
+                .album_artist
                 .clone()
+                .or_else(|| first.artist.clone())
                 .unwrap_or_else(|| "Unknown Artist".to_string());
             let album = first
                 .album
@@ -928,16 +1078,363 @@ impl FlacsmithWindow {
 
         imp.cover_button.add_controller(drop_target);
 
-        // Edit dugme — dialog dolazi u Fazi 2.
+        // Edit dugme — otvara slide-in editor panel.
         imp.album_edit_button.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
             self,
             move |_| {
-                let toast = adw::Toast::new("Album tag editing coming soon");
-                toast.set_timeout(3);
-                window.imp().toast_overlay.add_toast(toast);
+                window.open_editor_panel();
             }
         ));
+    }
+
+    /// Pravi slide-in editor panel: obmotava postojeći sadržaj u `AdwOverlaySplitView`
+    /// (panel je end-sidebar u overlay modu, kao "Piece map" u torrenter projektu).
+    fn setup_editor_panel(&self) {
+        let imp = self.imp();
+
+        let overlay = adw::OverlaySplitView::new();
+        overlay.set_sidebar_position(gtk::PackType::End);
+        overlay.set_collapsed(true);
+        overlay.set_show_sidebar(false);
+        // Panel zauzima celu širinu main (tracks) oblasti.
+        overlay.set_sidebar_width_fraction(1.0);
+        overlay.set_min_sidebar_width(360.0);
+        overlay.set_max_sidebar_width(100000.0);
+
+        // Obmotaj SAMO content (tracks) oblast — toast_overlay je dete content
+        // NavigationPage-a — pa editor bude tačno širine main area.
+        let toast = imp.toast_overlay.get();
+        if let Some(page) = toast.parent().and_downcast::<adw::NavigationPage>() {
+            page.set_child(None::<&gtk::Widget>);
+            overlay.set_content(Some(&toast));
+            page.set_child(Some(&overlay));
+        }
+
+        // --- Panel ---
+        let toolbar = adw::ToolbarView::new();
+
+        let header = adw::HeaderBar::new();
+        header.set_show_end_title_buttons(false);
+        header.set_show_start_title_buttons(false);
+        header.set_title_widget(Some(&adw::WindowTitle::new("Edit Album", "")));
+        let close_btn = gtk::Button::with_label("Close");
+        close_btn.add_css_class("flat");
+        close_btn.add_css_class("close-edit-btn");
+        close_btn.set_tooltip_text(Some("Close editor"));
+        header.pack_end(&close_btn);
+        toolbar.add_top_bar(&header);
+
+        // Telo — Album fiksan gore, Tracks u kontejneru fiksne veličine sa scroll-om.
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 18);
+        body.set_margin_top(18);
+        body.set_margin_bottom(18);
+        body.set_margin_start(18);
+        body.set_margin_end(18);
+
+        // Album sekcija (fiksna).
+        let album_group = adw::PreferencesGroup::new();
+        album_group.set_title("Album");
+        let album_row = adw::EntryRow::new();
+        album_row.set_title("Album");
+        let artist_row = adw::EntryRow::new();
+        artist_row.set_title("Album Artist");
+        let year_row = adw::EntryRow::new();
+        year_row.set_title("Year");
+        let genre_row = adw::EntryRow::new();
+        genre_row.set_title("Genre");
+        album_group.add(&album_row);
+        album_group.add(&artist_row);
+        album_group.add(&year_row);
+        album_group.add(&genre_row);
+        for row in [&album_row, &artist_row, &year_row, &genre_row] {
+            add_select_all_on_focus(row);
+        }
+
+        // Tracks heading + kontejner fiksne veličine (Frame + ScrolledWindow).
+        let tracks_heading = gtk::Label::new(Some("Tracks"));
+        tracks_heading.set_halign(gtk::Align::Start);
+        tracks_heading.add_css_class("heading");
+
+        let tracks_list = gtk::ListBox::new();
+        tracks_list.set_selection_mode(gtk::SelectionMode::None);
+        tracks_list.set_show_separators(true);
+
+        let tracks_scroll = gtk::ScrolledWindow::new();
+        tracks_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
+        tracks_scroll.set_vexpand(true);
+        tracks_scroll.set_child(Some(&tracks_list));
+
+        let tracks_frame = gtk::Frame::new(None);
+        tracks_frame.add_css_class("card");
+        tracks_frame.add_css_class("view");
+        tracks_frame.set_vexpand(true);
+        tracks_frame.set_child(Some(&tracks_scroll));
+
+        body.append(&album_group);
+        body.append(&tracks_heading);
+        body.append(&tracks_frame);
+        toolbar.set_content(Some(&body));
+
+        // Dno: Reset Tags (levo) + Apply (desno) — isti format kao Remove/Convert.
+        let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        bottom.set_margin_top(12);
+        bottom.set_margin_bottom(12);
+        bottom.set_margin_start(12);
+        bottom.set_margin_end(12);
+        bottom.set_homogeneous(true);
+        let reset_btn = gtk::Button::with_label("Reset Tags");
+        reset_btn.add_css_class("destructive-action");
+        let apply_btn = gtk::Button::with_label("Apply");
+        apply_btn.add_css_class("suggested-action");
+        bottom.append(&reset_btn);
+        bottom.append(&apply_btn);
+        toolbar.add_bottom_bar(&bottom);
+
+        overlay.set_sidebar(Some(&toolbar));
+
+        // Klik na levi sidebar (van editora) zatvara editor — ne troši event,
+        // pa klik na profil/dugme i dalje radi.
+        if let Some(split) = self.content().and_downcast::<adw::NavigationSplitView>() {
+            if let Some(sidebar_page) = split.sidebar() {
+                let click = gtk::GestureClick::new();
+                click.set_propagation_phase(gtk::PropagationPhase::Capture);
+                click.connect_pressed(glib::clone!(
+                    #[weak]
+                    overlay,
+                    move |_, _, _, _| {
+                        if overlay.shows_sidebar() {
+                            overlay.set_show_sidebar(false);
+                        }
+                    }
+                ));
+                sidebar_page.add_controller(click);
+            }
+        }
+
+        imp.editor.replace(Some(imp::EditorPanel {
+            split: overlay.clone(),
+            album_row,
+            artist_row,
+            year_row,
+            genre_row,
+            tracks_list,
+        }));
+
+        close_btn.connect_clicked(glib::clone!(
+            #[weak]
+            overlay,
+            move |_| {
+                overlay.set_show_sidebar(false);
+            }
+        ));
+
+        apply_btn.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.apply_editor();
+            }
+        ));
+
+        reset_btn.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.reset_editor_tags();
+            }
+        ));
+    }
+
+    /// Otvara editor: popuni album polja + per-track redove iz trenutnih fajlova.
+    fn open_editor_panel(&self) {
+        let imp = self.imp();
+        let editor = match imp.editor.borrow().clone() {
+            Some(e) => e,
+            None => return,
+        };
+        if imp.audio_files.borrow().is_empty() {
+            return;
+        }
+        self.populate_editor(&editor);
+        editor.split.set_show_sidebar(true);
+    }
+
+    /// Popuni album polja (iz prvog fajla) + (re)gradi per-track redove.
+    fn populate_editor(&self, editor: &imp::EditorPanel) {
+        let imp = self.imp();
+
+        // Album polja iz prvog fajla.
+        {
+            let files = imp.audio_files.borrow();
+            if let Some(first) = files.first() {
+                editor
+                    .album_row
+                    .set_text(&first.album.clone().unwrap_or_default());
+                editor.artist_row.set_text(
+                    &first
+                        .album_artist
+                        .clone()
+                        .or_else(|| first.artist.clone())
+                        .unwrap_or_default(),
+                );
+                editor
+                    .year_row
+                    .set_text(&first.year.clone().unwrap_or_default());
+                editor
+                    .genre_row
+                    .set_text(&first.genre.clone().unwrap_or_default());
+            }
+        }
+
+        // Ukloni stare per-track redove.
+        {
+            let mut rows = imp.editor_track_rows.borrow_mut();
+            for (_, _, row) in rows.iter() {
+                editor.tracks_list.remove(row);
+            }
+            rows.clear();
+        }
+
+        let files = imp.audio_files.borrow();
+        let mut new_rows = Vec::with_capacity(files.len());
+        for f in files.iter() {
+            let row = adw::EntryRow::new();
+            row.set_title("Title");
+            row.set_text(&f.title.clone().unwrap_or_default());
+
+            // Redni broj — obična forma unosa (kao i naziv), kratka.
+            let num_entry = gtk::Entry::new();
+            num_entry.set_valign(gtk::Align::Center);
+            num_entry.set_width_chars(3);
+            num_entry.set_max_width_chars(3);
+            gtk::prelude::EntryExt::set_alignment(&num_entry, 0.5);
+            num_entry.set_tooltip_text(Some("Track number"));
+            num_entry.set_input_purpose(gtk::InputPurpose::Digits);
+            if let Some(n) = f.track_number {
+                num_entry.set_text(&n.to_string());
+            }
+            row.add_prefix(&num_entry);
+            add_select_all_on_focus(&row);
+            add_select_all_on_focus(&num_entry);
+
+            editor.tracks_list.append(&row);
+            new_rows.push((f.id, num_entry, row));
+        }
+        imp.editor_track_rows.replace(new_rows);
+    }
+
+    /// "Reset Tags" — odbaci sve izmene i vrati originalne vrednosti tagova
+    /// (snapshot napravljen pri učitavanju). Cover se ne dira. Panel ostaje otvoren.
+    fn reset_editor_tags(&self) {
+        let imp = self.imp();
+
+        {
+            let snapshot = imp.original_files.borrow();
+            let mut files = imp.audio_files.borrow_mut();
+            for f in files.iter_mut() {
+                if let Some(orig) = snapshot.get(&f.id) {
+                    f.title = orig.title.clone();
+                    f.track_number = orig.track_number;
+                    f.artist = orig.artist.clone();
+                    f.album = orig.album.clone();
+                    f.album_artist = orig.album_artist.clone();
+                    f.year = orig.year.clone();
+                    f.genre = orig.genre.clone();
+                    f.cue_track = orig.cue_track.clone();
+                }
+            }
+        }
+
+        if let Some(editor) = imp.editor.borrow().clone() {
+            self.populate_editor(&editor);
+        }
+        self.refresh_file_list_display();
+        self.update_album_header();
+        self.update_write_tags_state();
+    }
+
+    /// Primeni editovane tagove na sve fajlove (album-level) + po pesmi (broj/naziv).
+    fn apply_editor(&self) {
+        let imp = self.imp();
+        let editor = match imp.editor.borrow().clone() {
+            Some(e) => e,
+            None => return,
+        };
+
+        let to_opt = |s: String| {
+            let t = s.trim().to_string();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t)
+            }
+        };
+        let album = to_opt(editor.album_row.text().to_string());
+        let album_artist = to_opt(editor.artist_row.text().to_string());
+        let year = to_opt(editor.year_row.text().to_string());
+        let genre = to_opt(editor.genre_row.text().to_string());
+
+        {
+            let rows = imp.editor_track_rows.borrow();
+            let mut files = imp.audio_files.borrow_mut();
+
+            // Album-level → svi.
+            for f in files.iter_mut() {
+                f.album = album.clone();
+                f.album_artist = album_artist.clone();
+                f.year = year.clone();
+                f.genre = genre.clone();
+            }
+
+            // Per-track po id-u.
+            for (id, num_entry, entry) in rows.iter() {
+                if let Some(f) = files.iter_mut().find(|f| f.id == *id) {
+                    // Broj: prazno → None; neparsabilno → zadrži postojeće.
+                    let num_text = num_entry.text();
+                    let num_trim = num_text.trim();
+                    if num_trim.is_empty() {
+                        f.track_number = None;
+                    } else if let Ok(n) = num_trim.parse::<u32>() {
+                        f.track_number = Some(n);
+                    }
+                    let title = to_opt(entry.text().to_string());
+                    f.title = title.clone();
+                    if let Some(ct) = f.cue_track.as_mut() {
+                        if let Some(n) = f.track_number {
+                            ct.number = n;
+                        }
+                        if let Some(t) = &title {
+                            ct.title = t.clone();
+                        }
+                    }
+                }
+            }
+        }
+
+        self.refresh_file_list_display();
+        self.update_album_header();
+        self.update_write_tags_state();
+        editor.split.set_show_sidebar(false);
+    }
+
+    /// Osveži prikaz redova u listi fajlova (npr. CUE naziv/broj posle editovanja).
+    fn refresh_file_list_display(&self) {
+        let imp = self.imp();
+        let files = imp.audio_files.borrow();
+
+        let mut child = imp.file_list.first_child();
+        while let Some(row) = child {
+            if let Some(widget) = row.first_child() {
+                if let Some(file_row) = widget.downcast_ref::<FileRow>() {
+                    let id = file_row.id();
+                    if let Some(af) = files.iter().find(|f| f.id == id) {
+                        file_row.refresh(af);
+                    }
+                }
+            }
+            child = row.next_sibling();
+        }
     }
 
     fn open_cover_chooser(&self) {
@@ -984,6 +1481,7 @@ impl FlacsmithWindow {
                 imp.cover_path.replace(Some(path));
                 // Ručni izbor pobeđuje embedovan cover.
                 imp.cover_embedded_src.replace(None);
+                self.update_write_tags_state();
             }
             Err(e) => {
                 let toast = adw::Toast::new(&format!("Could not load image: {}", e));
@@ -1062,6 +1560,7 @@ impl FlacsmithWindow {
 
         // Clear audio files vector
         imp.audio_files.borrow_mut().clear();
+        imp.original_files.borrow_mut().clear();
 
         // Clear UI list
         while let Some(child) = imp.file_list.first_child() {
@@ -1082,6 +1581,7 @@ impl FlacsmithWindow {
         // Switch to empty view if no files
         if imp.audio_files.borrow().is_empty() {
             imp.content_stack.set_visible_child_name("empty");
+            imp.write_tags_button.set_sensitive(false);
         }
     }
 
@@ -1147,6 +1647,88 @@ impl FlacsmithWindow {
         self.update_conversion_info();
     }
 }
+/// Upisuje staged tagove + cover u originalne FLAC fajlove (metaflac).
+/// CUE: album-level + cover samo jednom po izvornom fajlu (per-track se preskače).
+fn write_album_tags(files: Vec<AudioFile>, cover: Option<Vec<u8>>) -> Result<usize, String> {
+    use std::collections::HashSet;
+
+    let cover_mime = cover.as_deref().map(detect_image_mime);
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut written = 0usize;
+
+    for f in &files {
+        let is_cue = f.cue_track.is_some();
+        if is_cue && !seen.insert(f.path.clone()) {
+            continue; // CUE album = jedan fajl, pišemo album-level samo jednom
+        }
+
+        let mut tag = metaflac::Tag::read_from_path(&f.path)
+            .map_err(|e| format!("{}: {}", f.filename, e))?;
+
+        set_or_remove(&mut tag, "ALBUM", &f.album);
+        set_or_remove(&mut tag, "ALBUMARTIST", &f.album_artist);
+        set_or_remove(&mut tag, "DATE", &f.year);
+        set_or_remove(&mut tag, "GENRE", &f.genre);
+
+        if !is_cue {
+            set_or_remove(&mut tag, "ARTIST", &f.artist);
+            set_or_remove(&mut tag, "TITLE", &f.title);
+            match f.track_number {
+                Some(n) => tag.set_vorbis("TRACKNUMBER", vec![n.to_string()]),
+                None => tag.remove_vorbis("TRACKNUMBER"),
+            }
+        }
+
+        if let (Some(bytes), Some(mime)) = (&cover, cover_mime) {
+            tag.remove_picture_type(metaflac::block::PictureType::CoverFront);
+            tag.add_picture(mime, metaflac::block::PictureType::CoverFront, bytes.clone());
+        }
+
+        tag.save().map_err(|e| format!("{}: {}", f.filename, e))?;
+        written += 1;
+    }
+
+    Ok(written)
+}
+
+/// Postavi vorbis tag ako vrednost postoji, inače ukloni.
+fn set_or_remove(tag: &mut metaflac::Tag, key: &str, val: &Option<String>) {
+    match val {
+        Some(v) if !v.trim().is_empty() => tag.set_vorbis(key, vec![v.clone()]),
+        _ => tag.remove_vorbis(key),
+    }
+}
+
+/// Detektuje MIME tip slike iz prvih bajtova.
+fn detect_image_mime(data: &[u8]) -> &'static str {
+    if data.starts_with(&[0xFF, 0xD8]) {
+        "image/jpeg"
+    } else if data.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "image/png"
+    } else {
+        "image/jpeg"
+    }
+}
+
+/// Selektuje sav tekst u polju kad dobije fokus (klik/Tab).
+fn add_select_all_on_focus<E>(editable: &E)
+where
+    E: IsA<gtk::Editable> + IsA<gtk::Widget> + Clone + 'static,
+{
+    let focus = gtk::EventControllerFocus::new();
+    let weak = editable.downgrade();
+    focus.connect_enter(move |_| {
+        let weak = weak.clone();
+        // Defer-ujemo: na fokus GTK sam pomera kursor, pa selekciju radimo posle.
+        glib::idle_add_local_once(move || {
+            if let Some(e) = weak.upgrade() {
+                e.select_region(0, -1);
+            }
+        });
+    });
+    editable.add_controller(focus);
+}
+
 /// `true` za fajlove koje umemo da dodamo direktno (FLAC ili CUE sheet).
 fn is_supported_input(path: &std::path::Path) -> bool {
     matches!(

@@ -52,4 +52,13 @@ impl FileRow {
     pub fn id(&self) -> u64 {
         self.imp().id.get()
     }
+
+    /// Osveži labele iz ažuriranog `AudioFile` (npr. posle editovanja tagova).
+    /// Ne dira checkbox (selekciju) ni id/path.
+    pub fn refresh(&self, audio_file: &AudioFile) {
+        let imp = self.imp();
+        imp.filename_label.set_label(&audio_file.display_name());
+        imp.quality_label.set_label(&audio_file.format_quality());
+        imp.size_label.set_label(&audio_file.format_size());
+    }
 }
