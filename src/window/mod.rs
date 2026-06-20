@@ -315,12 +315,34 @@ impl FlacsmithWindow {
         // Get selected profile
         let selected_profile = *imp.selected_profile.borrow();
 
+        // Efektivni cover za output:
+        // 1. Eksplicitno postavljen fajl (cover.jpg, DnD) → koristimo direktno.
+        // 2. Embedded cover u FLAC-u → izvučemo u temp fajl jednom pre konverzije
+        //    (ffmpeg bi bio spor čitajući ceo veliki FLAC za svaku numeru).
+        // 3. Ništa → bez cover-a u izlazu.
+        let effective_cover = if let Some(p) = imp.cover_path.borrow().clone() {
+            Some(p)
+        } else if let Some(src) = imp.cover_embedded_src.borrow().clone() {
+            crate::models::AudioFile::read_embedded_cover(&src)
+                .and_then(|bytes| {
+                    let ext = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "png" } else { "jpg" };
+                    let tmp = std::env::temp_dir().join(format!("flacsmith_cover.{}", ext));
+                    std::fs::write(&tmp, &bytes).ok()?;
+                    Some(tmp)
+                })
+        } else {
+            None
+        };
+
         // Create conversion engine
         let engine = ConversionEngine::new(
             selected,
             selected_profile,
             settings.output_directory_path(),
             settings.delete_originals,
+            effective_cover,
+            settings.clean_foreign_tags,
+            settings.preserve_prefixes(),
         );
 
         // Start conversion
@@ -553,6 +575,7 @@ impl FlacsmithWindow {
                 || f.album_artist != orig.album_artist
                 || f.year != orig.year
                 || f.genre != orig.genre
+                || f.total_tracks != orig.total_tracks
             {
                 return true;
             }
@@ -604,10 +627,13 @@ impl FlacsmithWindow {
         toast.set_timeout(2);
         imp.toast_overlay.add_toast(toast);
 
+        let settings = AppSettings::load();
+        let clean = settings.clean_foreign_tags;
+        let preserve = settings.preserve_prefixes();
         let result = std::sync::Arc::new(std::sync::Mutex::new(None));
         let result_thread = std::sync::Arc::clone(&result);
         std::thread::spawn(move || {
-            let r = write_album_tags(files, cover);
+            let r = write_album_tags(files, cover, clean, preserve);
             *result_thread.lock().unwrap() = Some(r);
         });
 
@@ -1143,13 +1169,29 @@ impl FlacsmithWindow {
         year_row.set_title("Year");
         let genre_row = adw::EntryRow::new();
         genre_row.set_title("Genre");
+        let total_tracks_row = adw::EntryRow::new();
+        total_tracks_row.set_title("Total tracks");
+        total_tracks_row.set_input_purpose(gtk::InputPurpose::Digits);
         album_group.add(&album_row);
         album_group.add(&artist_row);
         album_group.add(&year_row);
         album_group.add(&genre_row);
-        for row in [&album_row, &artist_row, &year_row, &genre_row] {
+        album_group.add(&total_tracks_row);
+        for row in [&album_row, &artist_row, &year_row, &genre_row, &total_tracks_row] {
             add_select_all_on_focus(row);
         }
+
+        // "Clean tags" prekidač — pri upisu briše sve ostale (strane) tagove.
+        let clean_tags_switch = adw::SwitchRow::new();
+        clean_tags_switch.set_title("Remove all other tags");
+        clean_tags_switch.set_subtitle("On write, keep only standard tags (delete composer, comment, encoder…)");
+        clean_tags_switch.set_active(AppSettings::load().clean_foreign_tags);
+        album_group.add(&clean_tags_switch);
+        clean_tags_switch.connect_active_notify(|sw| {
+            let mut s = AppSettings::load();
+            s.clean_foreign_tags = sw.is_active();
+            let _ = s.save();
+        });
 
         // Tracks heading + kontejner fiksne veličine (Frame + ScrolledWindow).
         let tracks_heading = gtk::Label::new(Some("Tracks"));
@@ -1218,6 +1260,8 @@ impl FlacsmithWindow {
             artist_row,
             year_row,
             genre_row,
+            total_tracks_row,
+            clean_tags_switch,
             tracks_list,
         }));
 
@@ -1284,6 +1328,9 @@ impl FlacsmithWindow {
                 editor
                     .genre_row
                     .set_text(&first.genre.clone().unwrap_or_default());
+                // Ukupan broj numera: iz taga ako postoji, inače broj učitanih fajlova.
+                let total = first.total_tracks.unwrap_or(files.len() as u32);
+                editor.total_tracks_row.set_text(&total.to_string());
             }
         }
 
@@ -1341,6 +1388,7 @@ impl FlacsmithWindow {
                     f.album_artist = orig.album_artist.clone();
                     f.year = orig.year.clone();
                     f.genre = orig.genre.clone();
+                    f.total_tracks = orig.total_tracks;
                     f.cue_track = orig.cue_track.clone();
                 }
             }
@@ -1374,6 +1422,15 @@ impl FlacsmithWindow {
         let album_artist = to_opt(editor.artist_row.text().to_string());
         let year = to_opt(editor.year_row.text().to_string());
         let genre = to_opt(editor.genre_row.text().to_string());
+        // Ukupan broj numera: prazno → None, neparsabilno → zadrži postojeće (niže).
+        let total_text = editor.total_tracks_row.text().to_string();
+        let total_trim = total_text.trim();
+        let total_tracks_parsed: Option<u32> = if total_trim.is_empty() {
+            None
+        } else {
+            total_trim.parse::<u32>().ok()
+        };
+        let total_cleared = total_trim.is_empty();
 
         {
             let rows = imp.editor_track_rows.borrow();
@@ -1385,6 +1442,11 @@ impl FlacsmithWindow {
                 f.album_artist = album_artist.clone();
                 f.year = year.clone();
                 f.genre = genre.clone();
+                if total_cleared {
+                    f.total_tracks = None;
+                } else if let Some(n) = total_tracks_parsed {
+                    f.total_tracks = Some(n);
+                }
             }
 
             // Per-track po id-u.
@@ -1454,6 +1516,13 @@ impl FlacsmithWindow {
         }
         file_chooser.add_filter(&filter);
         file_chooser.set_filter(&filter);
+
+        // Otvori u folderu iz koga su učitane pesme.
+        if let Some(first) = self.imp().audio_files.borrow().first() {
+            if let Some(parent) = first.path.parent() {
+                let _ = file_chooser.set_current_folder(Some(&gio::File::for_path(parent)));
+            }
+        }
 
         file_chooser.connect_response(glib::clone!(
             #[weak(rename_to = window)]
@@ -1649,7 +1718,13 @@ impl FlacsmithWindow {
 }
 /// Upisuje staged tagove + cover u originalne FLAC fajlove (metaflac).
 /// CUE: album-level + cover samo jednom po izvornom fajlu (per-track se preskače).
-fn write_album_tags(files: Vec<AudioFile>, cover: Option<Vec<u8>>) -> Result<usize, String> {
+fn write_album_tags(
+    files: Vec<AudioFile>,
+    cover: Option<Vec<u8>>,
+    clean: bool,
+    preserve: Vec<String>,
+) -> Result<usize, String> {
+    use crate::settings::key_matches_prefix;
     use std::collections::HashSet;
 
     let cover_mime = cover.as_deref().map(detect_image_mime);
@@ -1665,10 +1740,23 @@ fn write_album_tags(files: Vec<AudioFile>, cover: Option<Vec<u8>>) -> Result<usi
         let mut tag = metaflac::Tag::read_from_path(&f.path)
             .map_err(|e| format!("{}: {}", f.filename, e))?;
 
+        // Clean: obriši sve vorbis komentare OSIM onih iz izabranih kategorija za
+        // čuvanje (npr. ReplayGain); naš standardni set se svejedno upisuje niže.
+        // Slika (PICTURE blok) se ne dira ovim — ostaje/menja se niže.
+        if clean {
+            tag.vorbis_comments_mut()
+                .comments
+                .retain(|k, _| key_matches_prefix(k, &preserve));
+        }
+
         set_or_remove(&mut tag, "ALBUM", &f.album);
         set_or_remove(&mut tag, "ALBUMARTIST", &f.album_artist);
         set_or_remove(&mut tag, "DATE", &f.year);
         set_or_remove(&mut tag, "GENRE", &f.genre);
+        match f.total_tracks {
+            Some(t) => tag.set_vorbis("TRACKTOTAL", vec![t.to_string()]),
+            None => tag.remove_vorbis("TRACKTOTAL"),
+        }
 
         if !is_cue {
             set_or_remove(&mut tag, "ARTIST", &f.artist);

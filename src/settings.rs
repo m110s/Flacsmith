@@ -11,6 +11,92 @@ pub enum ColorScheme {
     Dark,
 }
 
+/// Kategorija tagova koja se MOŽE sačuvati pri "clean" upisu (inače se briše).
+/// `prefixes` se poklapaju case-insensitive, kao prefiks vorbis ključa.
+pub struct PreservableTag {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub subtitle: &'static str,
+    pub prefixes: &'static [&'static str],
+    pub default_on: bool,
+}
+
+/// Tagovi koje korisnik može da odluči da sačuva pri clean-u.
+/// Sve što nije u našem standardnom setu niti ovde uključeno — briše se.
+pub const PRESERVABLE_TAGS: &[PreservableTag] = &[
+    PreservableTag {
+        id: "replaygain",
+        label: "ReplayGain",
+        subtitle: "Volume normalization data (REPLAYGAIN_*)",
+        prefixes: &["REPLAYGAIN_", "R128_"],
+        default_on: true,
+    },
+    PreservableTag {
+        id: "comment",
+        label: "Comment",
+        subtitle: "COMMENT, DESCRIPTION",
+        prefixes: &["COMMENT", "DESCRIPTION"],
+        default_on: false,
+    },
+    PreservableTag {
+        id: "composer",
+        label: "Composer / Performer",
+        subtitle: "COMPOSER, PERFORMER, CONDUCTOR",
+        prefixes: &["COMPOSER", "PERFORMER", "CONDUCTOR"],
+        default_on: false,
+    },
+    PreservableTag {
+        id: "copyright",
+        label: "Copyright / Publisher",
+        subtitle: "COPYRIGHT, ORGANIZATION, LABEL, PUBLISHER",
+        prefixes: &["COPYRIGHT", "ORGANIZATION", "LABEL", "PUBLISHER"],
+        default_on: false,
+    },
+    PreservableTag {
+        id: "musicbrainz",
+        label: "MusicBrainz / AcoustID",
+        subtitle: "MUSICBRAINZ_*, ACOUSTID_*",
+        prefixes: &["MUSICBRAINZ", "ACOUSTID"],
+        default_on: false,
+    },
+    PreservableTag {
+        id: "isrc",
+        label: "ISRC / Barcode",
+        subtitle: "ISRC, BARCODE, CATALOGNUMBER",
+        prefixes: &["ISRC", "BARCODE", "CATALOGNUMBER"],
+        default_on: false,
+    },
+    PreservableTag {
+        id: "lyrics",
+        label: "Lyrics",
+        subtitle: "LYRICS, UNSYNCEDLYRICS",
+        prefixes: &["LYRICS", "UNSYNCEDLYRICS"],
+        default_on: false,
+    },
+    PreservableTag {
+        id: "encoder",
+        label: "Encoder info",
+        subtitle: "ENCODER, ENCODED_BY",
+        prefixes: &["ENCODER", "ENCODED"],
+        default_on: false,
+    },
+];
+
+/// Podrazumevani skup ID-jeva kategorija koje se čuvaju (samo ReplayGain).
+pub fn default_preserve_tags() -> Vec<String> {
+    PRESERVABLE_TAGS
+        .iter()
+        .filter(|t| t.default_on)
+        .map(|t| t.id.to_string())
+        .collect()
+}
+
+/// `true` ako se vorbis ključ poklapa sa nekim od datih prefiksa (case-insensitive).
+pub fn key_matches_prefix(key: &str, prefixes: &[String]) -> bool {
+    let up = key.to_uppercase();
+    prefixes.iter().any(|p| up.starts_with(p.as_str()))
+}
+
 fn default_window_width() -> i32 {
     870
 }
@@ -32,6 +118,12 @@ pub struct AppSettings {
     pub window_height: i32,
     #[serde(default)]
     pub window_maximized: bool,
+    /// Pri upisu tagova obriši SVE ostale tagove i ostavi samo naše standardne.
+    #[serde(default)]
+    pub clean_foreign_tags: bool,
+    /// ID-jevi kategorija tagova koje se ČUVAJU i pri clean-u (vidi PRESERVABLE_TAGS).
+    #[serde(default = "default_preserve_tags")]
+    pub preserve_tag_categories: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -44,11 +136,27 @@ impl Default for AppSettings {
             window_width: default_window_width(),
             window_height: default_window_height(),
             window_maximized: false,
+            clean_foreign_tags: false,
+            preserve_tag_categories: default_preserve_tags(),
         }
     }
 }
 
 impl AppSettings {
+    /// Spljošten spisak uppercase prefiksa koje treba SAČUVATI pri clean-u,
+    /// na osnovu izabranih kategorija (`preserve_tag_categories`).
+    pub fn preserve_prefixes(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for cat in PRESERVABLE_TAGS {
+            if self.preserve_tag_categories.iter().any(|id| id == cat.id) {
+                for p in cat.prefixes {
+                    out.push(p.to_uppercase());
+                }
+            }
+        }
+        out
+    }
+
     pub fn config_dir() -> PathBuf {
         let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
         path.push("flacsmith");

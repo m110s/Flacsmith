@@ -24,6 +24,8 @@ pub struct FlacMeta {
     pub album_artist: Option<String>,
     pub year: Option<String>,
     pub genre: Option<String>,
+    /// Ukupan broj numera na albumu (vorbis TRACKTOTAL).
+    pub total_tracks: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +53,8 @@ pub struct AudioFile {
     pub year: Option<String>,
     /// Žanr (vorbis GENRE).
     pub genre: Option<String>,
+    /// Ukupan broj numera na albumu (vorbis TRACKTOTAL) — daje "N/Ukupno" prikaz.
+    pub total_tracks: Option<u32>,
     /// `true` ako izvorni FLAC sadrži embedovan cover (PICTURE blok).
     pub has_embedded_cover: bool,
     /// Prisutno ako je ovaj red jedna numera iz CUE albuma.
@@ -84,6 +88,7 @@ impl AudioFile {
             album_artist: meta.album_artist,
             year: meta.year,
             genre: meta.genre,
+            total_tracks: meta.total_tracks,
             has_embedded_cover: meta.has_cover,
             cue_track: None,
         })
@@ -211,6 +216,8 @@ impl AudioFile {
                 album_artist: sheet.performer.clone().or_else(|| meta.album_artist.clone()),
                 year: meta.year.clone(),
                 genre: meta.genre.clone(),
+                // CUE: ukupan broj numera je broj numera u sheet-u.
+                total_tracks: Some(sheet.tracks.len() as u32),
                 has_embedded_cover: meta.has_cover,
                 cue_track: Some(cue_track),
             });
@@ -252,6 +259,14 @@ impl AudioFile {
             // TRACKNUMBER može biti "3", "03" ili "3/12" — uzimamo deo pre '/'.
             meta.track_number = first("TRACKNUMBER")
                 .and_then(|s| s.split('/').next().unwrap_or("").trim().parse::<u32>().ok());
+            // TRACKTOTAL/TOTALTRACKS, ili deo posle '/' u TRACKNUMBER ("3/12").
+            meta.total_tracks = first("TRACKTOTAL")
+                .or_else(|| first("TOTALTRACKS"))
+                .or_else(|| {
+                    first("TRACKNUMBER")
+                        .and_then(|s| s.split('/').nth(1).map(|x| x.trim().to_string()))
+                })
+                .and_then(|s| s.trim().parse::<u32>().ok());
             meta.artist = vorbis
                 .artist()
                 .and_then(|a| a.first().map(|s| s.to_string()));

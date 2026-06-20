@@ -1,4 +1,4 @@
-use crate::settings::{AppSettings, ColorScheme};
+use crate::settings::{AppSettings, ColorScheme, PRESERVABLE_TAGS};
 use gtk::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -12,6 +12,8 @@ pub struct PreferencesWindow {
     delete_originals_switch: adw::SwitchRow,
     thread_count_spin: adw::SpinRow,
     color_scheme: Rc<Cell<ColorScheme>>,
+    /// Po jedan prekidač za svaku kategoriju tagova koja se može sačuvati (id, switch).
+    preserve_switches: Vec<(String, adw::SwitchRow)>,
 }
 
 impl PreferencesWindow {
@@ -213,12 +215,40 @@ impl PreferencesWindow {
         // Add page to dialog
         dialog.add(&page);
 
+        // --- Tags page ---
+        let tags_page = adw::PreferencesPage::new();
+        tags_page.set_title("Tags");
+        tags_page.set_icon_name(Some("user-bookmarks-symbolic"));
+
+        let preserve_group = adw::PreferencesGroup::new();
+        preserve_group.set_title("Preserve when cleaning");
+        preserve_group.set_description(Some(
+            "When \"Remove all other tags\" is on, these categories are kept. \
+             Everything else (composer, comment, encoder, DiscID/CDDB…) is removed. \
+             Core tags (title, artist, album, track, date, genre) are always written.",
+        ));
+
+        let mut preserve_switches: Vec<(String, adw::SwitchRow)> = Vec::new();
+        for cat in PRESERVABLE_TAGS {
+            let row = adw::SwitchRow::new();
+            row.set_title(cat.label);
+            row.set_subtitle(cat.subtitle);
+            let active = settings.preserve_tag_categories.iter().any(|id| id == cat.id);
+            row.set_active(active);
+            preserve_group.add(&row);
+            preserve_switches.push((cat.id.to_string(), row));
+        }
+
+        tags_page.add(&preserve_group);
+        dialog.add(&tags_page);
+
         Self {
             dialog,
             output_directory,
             delete_originals_switch,
             thread_count_spin,
             color_scheme,
+            preserve_switches,
         }
     }
 
@@ -238,6 +268,12 @@ impl PreferencesWindow {
         settings.delete_originals = self.delete_originals_switch.is_active();
         settings.thread_count = self.thread_count_spin.value() as u32;
         settings.color_scheme = self.color_scheme.get();
+        settings.preserve_tag_categories = self
+            .preserve_switches
+            .iter()
+            .filter(|(_, sw)| sw.is_active())
+            .map(|(id, _)| id.clone())
+            .collect();
         settings
     }
 }

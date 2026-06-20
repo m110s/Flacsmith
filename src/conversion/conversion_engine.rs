@@ -25,6 +25,9 @@ pub struct ConversionTask {
 pub struct ConversionEngine {
     tasks: Arc<Mutex<Vec<ConversionTask>>>,
     profile: ConversionProfile,
+    cover_path: Option<PathBuf>,
+    clean_foreign_tags: bool,
+    preserve_prefixes: Vec<String>,
     start_time: Arc<Mutex<Option<Instant>>>,
 }
 
@@ -34,6 +37,9 @@ impl ConversionEngine {
         profile: ConversionProfile,
         output_dir: Option<PathBuf>,
         _delete_originals: bool,
+        cover_path: Option<PathBuf>,
+        clean_foreign_tags: bool,
+        preserve_prefixes: Vec<String>,
     ) -> Self {
         let tasks = files
             .into_iter()
@@ -55,6 +61,9 @@ impl ConversionEngine {
         Self {
             tasks: Arc::new(Mutex::new(tasks)),
             profile,
+            cover_path,
+            clean_foreign_tags,
+            preserve_prefixes,
             start_time: Arc::new(Mutex::new(None)),
         }
     }
@@ -62,6 +71,9 @@ impl ConversionEngine {
     pub fn start(&self, thread_count: u32) {
         let tasks = Arc::clone(&self.tasks);
         let profile = self.profile;
+        let cover_path = self.cover_path.clone();
+        let clean = self.clean_foreign_tags;
+        let preserve = self.preserve_prefixes.clone();
         let start_time = Arc::clone(&self.start_time);
 
         // Save start time
@@ -74,12 +86,18 @@ impl ConversionEngine {
                 .build()
                 .unwrap()
                 .install(|| {
-                    Self::process_tasks(tasks, profile);
+                    Self::process_tasks(tasks, profile, cover_path, clean, preserve);
                 });
         });
     }
 
-    fn process_tasks(tasks: Arc<Mutex<Vec<ConversionTask>>>, profile: ConversionProfile) {
+    fn process_tasks(
+        tasks: Arc<Mutex<Vec<ConversionTask>>>,
+        profile: ConversionProfile,
+        cover_path: Option<PathBuf>,
+        clean_foreign_tags: bool,
+        preserve_prefixes: Vec<String>,
+    ) {
         // Get all tasks as indexed list
         let task_list: Vec<(usize, AudioFile, PathBuf)> = {
             let tasks = tasks.lock().unwrap();
@@ -109,7 +127,14 @@ impl ConversionEngine {
                 }
 
                 // Convert
-                let result = AudioConverter::convert(audio_file, output_path, profile);
+                let result = AudioConverter::convert(
+                    audio_file,
+                    output_path,
+                    profile,
+                    cover_path.as_deref(),
+                    clean_foreign_tags,
+                    &preserve_prefixes,
+                );
 
                 // Update status
                 let mut tasks = tasks.lock().unwrap();

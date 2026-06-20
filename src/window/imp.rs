@@ -16,6 +16,8 @@ pub struct EditorPanel {
     pub artist_row: adw::EntryRow,
     pub year_row: adw::EntryRow,
     pub genre_row: adw::EntryRow,
+    pub total_tracks_row: adw::EntryRow,
+    pub clean_tags_switch: adw::SwitchRow,
     pub tracks_list: gtk::ListBox,
 }
 
