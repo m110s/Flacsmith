@@ -26,6 +26,12 @@ pub struct FlacMeta {
     pub genre: Option<String>,
     /// Ukupan broj numera na albumu (vorbis TRACKTOTAL).
     pub total_tracks: Option<u32>,
+    /// Broj diska (vorbis DISCNUMBER).
+    pub disc_number: Option<u32>,
+    /// Ukupan broj diskova (vorbis DISCTOTAL/TOTALDISCS).
+    pub disc_total: Option<u32>,
+    /// `true` ako je album kompilacija (vorbis COMPILATION=1).
+    pub compilation: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -55,6 +61,12 @@ pub struct AudioFile {
     pub genre: Option<String>,
     /// Ukupan broj numera na albumu (vorbis TRACKTOTAL) — daje "N/Ukupno" prikaz.
     pub total_tracks: Option<u32>,
+    /// Broj diska (vorbis DISCNUMBER); za multi-disc album.
+    pub disc_number: Option<u32>,
+    /// Ukupan broj diskova (vorbis DISCTOTAL/TOTALDISCS).
+    pub disc_total: Option<u32>,
+    /// `true` ako je album kompilacija (vorbis COMPILATION=1) — Various Artists.
+    pub compilation: bool,
     /// `true` ako izvorni FLAC sadrži embedovan cover (PICTURE blok).
     pub has_embedded_cover: bool,
     /// Prisutno ako je ovaj red jedna numera iz CUE albuma.
@@ -89,6 +101,9 @@ impl AudioFile {
             year: meta.year,
             genre: meta.genre,
             total_tracks: meta.total_tracks,
+            disc_number: meta.disc_number,
+            disc_total: meta.disc_total,
+            compilation: meta.compilation,
             has_embedded_cover: meta.has_cover,
             cue_track: None,
         })
@@ -218,6 +233,10 @@ impl AudioFile {
                 genre: meta.genre.clone(),
                 // CUE: ukupan broj numera je broj numera u sheet-u.
                 total_tracks: Some(sheet.tracks.len() as u32),
+                // Disc info iz tagova izvornog FLAC-a (CUE sheet ih retko nosi).
+                disc_number: meta.disc_number,
+                disc_total: meta.disc_total,
+                compilation: meta.compilation,
                 has_embedded_cover: meta.has_cover,
                 cue_track: Some(cue_track),
             });
@@ -276,6 +295,21 @@ impl AudioFile {
             meta.album_artist = first("ALBUMARTIST").or_else(|| first("ALBUM ARTIST"));
             meta.year = first("DATE").or_else(|| first("YEAR"));
             meta.genre = first("GENRE");
+            // DISCNUMBER može biti "1" ili "1/2"; uzimamo deo pre '/'.
+            meta.disc_number = first("DISCNUMBER")
+                .and_then(|s| s.split('/').next().unwrap_or("").trim().parse::<u32>().ok());
+            // DISCTOTAL/TOTALDISCS, ili deo posle '/' u DISCNUMBER ("1/2").
+            meta.disc_total = first("DISCTOTAL")
+                .or_else(|| first("TOTALDISCS"))
+                .or_else(|| {
+                    first("DISCNUMBER")
+                        .and_then(|s| s.split('/').nth(1).map(|x| x.trim().to_string()))
+                })
+                .and_then(|s| s.trim().parse::<u32>().ok());
+            // COMPILATION=1 (iTunes/standard) → kompilacija (Various Artists).
+            meta.compilation = first("COMPILATION")
+                .map(|s| s.trim() == "1" || s.trim().eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
         }
 
         Some(meta)
@@ -298,14 +332,29 @@ impl AudioFile {
     }
 
     /// Osnova imena izlaznog fajla (bez ekstenzije), očišćena za fajl-sistem.
+    /// Multi-disc (disc_total > 1): prefiks "D-" ispred broja numere da se istoimene
+    /// numere sa različitih diskova ne pregaze u istom Converted/ folderu.
     pub fn output_stem(&self) -> String {
+        let disc_prefix = match (self.disc_total, self.disc_number) {
+            (Some(total), Some(disc)) if total > 1 => format!("{}-", disc),
+            _ => String::new(),
+        };
+
         if let Some(t) = &self.cue_track {
-            format!("{:02} - {}", t.number, sanitize_filename(&t.title))
-        } else {
+            format!("{}{:02} - {}", disc_prefix, t.number, sanitize_filename(&t.title))
+        } else if disc_prefix.is_empty() {
             self.path
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| "output".to_string())
+        } else {
+            // Pojedinačni fajl na multi-disc albumu: prefiksuj originalno ime fajla.
+            let stem = self
+                .path
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "output".to_string());
+            format!("{}{}", disc_prefix, stem)
         }
     }
 

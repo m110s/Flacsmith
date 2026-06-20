@@ -576,6 +576,9 @@ impl FlacsmithWindow {
                 || f.year != orig.year
                 || f.genre != orig.genre
                 || f.total_tracks != orig.total_tracks
+                || f.disc_number != orig.disc_number
+                || f.disc_total != orig.disc_total
+                || f.compilation != orig.compilation
             {
                 return true;
             }
@@ -1172,14 +1175,31 @@ impl FlacsmithWindow {
         let total_tracks_row = adw::EntryRow::new();
         total_tracks_row.set_title("Total tracks");
         total_tracks_row.set_input_purpose(gtk::InputPurpose::Digits);
+        let disc_total_row = adw::EntryRow::new();
+        disc_total_row.set_title("Total discs");
+        disc_total_row.set_input_purpose(gtk::InputPurpose::Digits);
         album_group.add(&album_row);
         album_group.add(&artist_row);
         album_group.add(&year_row);
         album_group.add(&genre_row);
         album_group.add(&total_tracks_row);
-        for row in [&album_row, &artist_row, &year_row, &genre_row, &total_tracks_row] {
+        album_group.add(&disc_total_row);
+        for row in [
+            &album_row,
+            &artist_row,
+            &year_row,
+            &genre_row,
+            &total_tracks_row,
+            &disc_total_row,
+        ] {
             add_select_all_on_focus(row);
         }
+
+        // "Various Artists" — kompilacija: upiše COMPILATION=1 i otkrije per-track Artist.
+        let va_switch = adw::SwitchRow::new();
+        va_switch.set_title("Various Artists");
+        va_switch.set_subtitle("Compilation — set per-track artists below");
+        album_group.add(&va_switch);
 
         // "Clean tags" prekidač — pri upisu briše sve ostale (strane) tagove.
         let clean_tags_switch = adw::SwitchRow::new();
@@ -1261,9 +1281,46 @@ impl FlacsmithWindow {
             year_row,
             genre_row,
             total_tracks_row,
+            disc_total_row,
+            va_switch,
             clean_tags_switch,
             tracks_list,
         }));
+
+        // VA switch: prikaži/sakrij per-track Artist + prefiluj Album Artist ako prazan.
+        if let Some(editor) = imp.editor.borrow().clone() {
+            editor.va_switch.connect_active_notify(glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |sw| {
+                    // Prvo izvuci artist_row iz panela (kratko zaposlen borrow), pa deluj.
+                    let artist_row = window
+                        .imp()
+                        .editor
+                        .borrow()
+                        .as_ref()
+                        .map(|e| e.artist_row.clone());
+                    if let Some(artist_row) = artist_row {
+                        // VA uključen → Album Artist postaje "Various Artists"
+                        // (osim ako korisnik već nije sam upisao "Various Artists").
+                        if sw.is_active()
+                            && !artist_row.text().trim().eq_ignore_ascii_case("various artists")
+                        {
+                            artist_row.set_text("Various Artists");
+                        }
+                    }
+                    window.update_editor_track_visibility();
+                }
+            ));
+            // Total discs promena → otkrij/sakrij per-track disc# polja.
+            editor.disc_total_row.connect_changed(glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_| {
+                    window.update_editor_track_visibility();
+                }
+            ));
+        }
 
         close_btn.connect_clicked(glib::clone!(
             #[weak]
@@ -1331,14 +1388,19 @@ impl FlacsmithWindow {
                 // Ukupan broj numera: iz taga ako postoji, inače broj učitanih fajlova.
                 let total = first.total_tracks.unwrap_or(files.len() as u32);
                 editor.total_tracks_row.set_text(&total.to_string());
+                // Disc info + kompilacija.
+                editor.disc_total_row.set_text(
+                    &first.disc_total.map(|d| d.to_string()).unwrap_or_default(),
+                );
+                editor.va_switch.set_active(first.compilation);
             }
         }
 
         // Ukloni stare per-track redove.
         {
             let mut rows = imp.editor_track_rows.borrow_mut();
-            for (_, _, row) in rows.iter() {
-                editor.tracks_list.remove(row);
+            for tr in rows.iter() {
+                editor.tracks_list.remove(&tr.title_row);
             }
             rows.clear();
         }
@@ -1349,6 +1411,19 @@ impl FlacsmithWindow {
             let row = adw::EntryRow::new();
             row.set_title("Title");
             row.set_text(&f.title.clone().unwrap_or_default());
+
+            // Broj diska — mali prefiks levo (vidljiv samo na multi-disc albumima).
+            let disc_entry = gtk::Entry::new();
+            disc_entry.set_valign(gtk::Align::Center);
+            disc_entry.set_width_chars(2);
+            disc_entry.set_max_width_chars(2);
+            gtk::prelude::EntryExt::set_alignment(&disc_entry, 0.5);
+            disc_entry.set_tooltip_text(Some("Disc number"));
+            disc_entry.set_input_purpose(gtk::InputPurpose::Digits);
+            if let Some(d) = f.disc_number {
+                disc_entry.set_text(&d.to_string());
+            }
+            row.add_prefix(&disc_entry);
 
             // Redni broj — obična forma unosa (kao i naziv), kratka.
             let num_entry = gtk::Entry::new();
@@ -1362,13 +1437,54 @@ impl FlacsmithWindow {
                 num_entry.set_text(&n.to_string());
             }
             row.add_prefix(&num_entry);
+
+            // Izvođač numere — suffiks desno (vidljiv samo kad je Various Artists ON).
+            let artist_entry = gtk::Entry::new();
+            artist_entry.set_valign(gtk::Align::Center);
+            artist_entry.set_width_chars(16);
+            artist_entry.set_placeholder_text(Some("Artist"));
+            artist_entry.set_tooltip_text(Some("Track artist"));
+            artist_entry.set_text(&f.artist.clone().unwrap_or_default());
+            row.add_suffix(&artist_entry);
+
             add_select_all_on_focus(&row);
+            add_select_all_on_focus(&disc_entry);
             add_select_all_on_focus(&num_entry);
+            add_select_all_on_focus(&artist_entry);
 
             editor.tracks_list.append(&row);
-            new_rows.push((f.id, num_entry, row));
+            new_rows.push(imp::TrackRow {
+                id: f.id,
+                num_entry,
+                disc_entry,
+                artist_entry,
+                title_row: row,
+            });
         }
         imp.editor_track_rows.replace(new_rows);
+        self.update_editor_track_visibility();
+    }
+
+    /// Otkriva/sakriva per-track disc# (multi-disc) i Artist (Various Artists) polja,
+    /// na osnovu trenutnog stanja "Total discs" polja i "Various Artists" prekidača.
+    fn update_editor_track_visibility(&self) {
+        let imp = self.imp();
+        let editor = match imp.editor.borrow().clone() {
+            Some(e) => e,
+            None => return,
+        };
+        let multi_disc = editor
+            .disc_total_row
+            .text()
+            .trim()
+            .parse::<u32>()
+            .map(|n| n > 1)
+            .unwrap_or(false);
+        let va = editor.va_switch.is_active();
+        for tr in imp.editor_track_rows.borrow().iter() {
+            tr.disc_entry.set_visible(multi_disc);
+            tr.artist_entry.set_visible(va);
+        }
     }
 
     /// "Reset Tags" — odbaci sve izmene i vrati originalne vrednosti tagova
@@ -1389,6 +1505,9 @@ impl FlacsmithWindow {
                     f.year = orig.year.clone();
                     f.genre = orig.genre.clone();
                     f.total_tracks = orig.total_tracks;
+                    f.disc_number = orig.disc_number;
+                    f.disc_total = orig.disc_total;
+                    f.compilation = orig.compilation;
                     f.cue_track = orig.cue_track.clone();
                 }
             }
@@ -1419,7 +1538,10 @@ impl FlacsmithWindow {
             }
         };
         let album = to_opt(editor.album_row.text().to_string());
-        let album_artist = to_opt(editor.artist_row.text().to_string());
+        let compilation = editor.va_switch.is_active();
+        // Various Artists uključen a Album Artist prazan → "Various Artists".
+        let album_artist = to_opt(editor.artist_row.text().to_string())
+            .or_else(|| compilation.then(|| "Various Artists".to_string()));
         let year = to_opt(editor.year_row.text().to_string());
         let genre = to_opt(editor.genre_row.text().to_string());
         // Ukupan broj numera: prazno → None, neparsabilno → zadrži postojeće (niže).
@@ -1431,6 +1553,15 @@ impl FlacsmithWindow {
             total_trim.parse::<u32>().ok()
         };
         let total_cleared = total_trim.is_empty();
+        // Ukupan broj diskova: prazno → None, neparsabilno → zadrži postojeće.
+        let disc_total_text = editor.disc_total_row.text().to_string();
+        let disc_total_trim = disc_total_text.trim();
+        let disc_total_parsed: Option<u32> = if disc_total_trim.is_empty() {
+            None
+        } else {
+            disc_total_trim.parse::<u32>().ok()
+        };
+        let disc_total_cleared = disc_total_trim.is_empty();
 
         {
             let rows = imp.editor_track_rows.borrow();
@@ -1442,25 +1573,43 @@ impl FlacsmithWindow {
                 f.album_artist = album_artist.clone();
                 f.year = year.clone();
                 f.genre = genre.clone();
+                f.compilation = compilation;
                 if total_cleared {
                     f.total_tracks = None;
                 } else if let Some(n) = total_tracks_parsed {
                     f.total_tracks = Some(n);
                 }
+                if disc_total_cleared {
+                    f.disc_total = None;
+                } else if let Some(n) = disc_total_parsed {
+                    f.disc_total = Some(n);
+                }
             }
 
             // Per-track po id-u.
-            for (id, num_entry, entry) in rows.iter() {
-                if let Some(f) = files.iter_mut().find(|f| f.id == *id) {
+            for tr in rows.iter() {
+                if let Some(f) = files.iter_mut().find(|f| f.id == tr.id) {
                     // Broj: prazno → None; neparsabilno → zadrži postojeće.
-                    let num_text = num_entry.text();
+                    let num_text = tr.num_entry.text();
                     let num_trim = num_text.trim();
                     if num_trim.is_empty() {
                         f.track_number = None;
                     } else if let Ok(n) = num_trim.parse::<u32>() {
                         f.track_number = Some(n);
                     }
-                    let title = to_opt(entry.text().to_string());
+                    // Broj diska: prazno → None; neparsabilno → zadrži postojeće.
+                    let disc_text = tr.disc_entry.text();
+                    let disc_trim = disc_text.trim();
+                    if disc_trim.is_empty() {
+                        f.disc_number = None;
+                    } else if let Ok(d) = disc_trim.parse::<u32>() {
+                        f.disc_number = Some(d);
+                    }
+                    // Izvođač numere (samo kad je VA aktivan — inače zadrži postojeće).
+                    if compilation {
+                        f.artist = to_opt(tr.artist_entry.text().to_string());
+                    }
+                    let title = to_opt(tr.title_row.text().to_string());
                     f.title = title.clone();
                     if let Some(ct) = f.cue_track.as_mut() {
                         if let Some(n) = f.track_number {
@@ -1468,6 +1617,11 @@ impl FlacsmithWindow {
                         }
                         if let Some(t) = &title {
                             ct.title = t.clone();
+                        }
+                        // VA: per-track performer prati editovan artist (konverzija ga
+                        // čita iz CUE performer-a sa prioritetom nad audio_file.artist).
+                        if compilation {
+                            ct.performer = f.artist.clone();
                         }
                     }
                 }
@@ -1756,6 +1910,21 @@ fn write_album_tags(
         match f.total_tracks {
             Some(t) => tag.set_vorbis("TRACKTOTAL", vec![t.to_string()]),
             None => tag.remove_vorbis("TRACKTOTAL"),
+        }
+        // Disc info (multi-disc) + kompilacija (Various Artists) — album-level.
+        match f.disc_number {
+            Some(d) => tag.set_vorbis("DISCNUMBER", vec![d.to_string()]),
+            None => tag.remove_vorbis("DISCNUMBER"),
+        }
+        tag.remove_vorbis("TOTALDISCS"); // izbegni dupli variant uz DISCTOTAL
+        match f.disc_total {
+            Some(t) => tag.set_vorbis("DISCTOTAL", vec![t.to_string()]),
+            None => tag.remove_vorbis("DISCTOTAL"),
+        }
+        if f.compilation {
+            tag.set_vorbis("COMPILATION", vec!["1".to_string()]);
+        } else {
+            tag.remove_vorbis("COMPILATION");
         }
 
         if !is_cue {

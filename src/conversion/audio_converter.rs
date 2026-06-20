@@ -104,12 +104,39 @@ impl AudioConverter {
             }
         };
 
+        // Broj diska + ukupno: MP3 kombinovan "disc=N/T" (ID3 TPOS),
+        // FLAC/Opus zaseban DISCNUMBER + DISCTOTAL (vorbis konvencija).
+        let add_disc = |cmd: &mut Command, num: Option<u32>, total: Option<u32>| {
+            match (num, total) {
+                (Some(d), Some(t)) if is_mp3 => {
+                    cmd.arg("-metadata").arg(format!("disc={}/{}", d, t));
+                }
+                (Some(d), t) => {
+                    cmd.arg("-metadata").arg(format!("disc={}", d));
+                    if let Some(t) = t {
+                        if !is_mp3 {
+                            cmd.arg("-metadata").arg(format!("DISCTOTAL={}", t));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        };
+        // Kompilacija (Various Artists): COMPILATION=1 za sve formate.
+        let add_compilation = |cmd: &mut Command, comp: bool| {
+            if comp {
+                cmd.arg("-metadata").arg("compilation=1");
+            }
+        };
+
         // --- Metapodaci ---
         if let Some(t) = cue {
             // CUE numera: strip izvornih tagova, upiši tagove ove pesme.
             cmd.arg("-map_metadata").arg("-1");
             cmd.arg("-metadata").arg(format!("title={}", t.title));
             add_track(&mut cmd, t.number, audio_file.total_tracks);
+            add_disc(&mut cmd, audio_file.disc_number, audio_file.disc_total);
+            add_compilation(&mut cmd, audio_file.compilation);
             let artist = t.performer.as_ref().or(audio_file.artist.as_ref());
             if let Some(a) = artist {
                 cmd.arg("-metadata").arg(format!("artist={}", a));
@@ -150,6 +177,8 @@ impl AudioConverter {
             if let Some(v) = audio_file.track_number {
                 add_track(&mut cmd, v, audio_file.total_tracks);
             }
+            add_disc(&mut cmd, audio_file.disc_number, audio_file.disc_total);
+            add_compilation(&mut cmd, audio_file.compilation);
             if let Some(v) = &audio_file.artist {
                 if !v.is_empty() {
                     cmd.arg("-metadata").arg(format!("artist={}", v));

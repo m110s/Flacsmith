@@ -17,8 +17,25 @@ pub struct EditorPanel {
     pub year_row: adw::EntryRow,
     pub genre_row: adw::EntryRow,
     pub total_tracks_row: adw::EntryRow,
+    pub disc_total_row: adw::EntryRow,
+    /// "Various Artists" — kompilacija: COMPILATION=1 + otkriva per-track Artist.
+    pub va_switch: adw::SwitchRow,
     pub clean_tags_switch: adw::SwitchRow,
     pub tracks_list: gtk::ListBox,
+}
+
+/// Widgeti jednog per-track reda u editoru.
+#[derive(Debug, Clone)]
+pub struct TrackRow {
+    pub id: u64,
+    /// Broj numere (uvek vidljiv).
+    pub num_entry: gtk::Entry,
+    /// Broj diska (vidljiv samo kad je album multi-disc).
+    pub disc_entry: gtk::Entry,
+    /// Izvođač numere (vidljiv samo kad je "Various Artists" uključen).
+    pub artist_entry: gtk::Entry,
+    /// Red sa naslovom (AdwEntryRow).
+    pub title_row: adw::EntryRow,
 }
 
 #[derive(Debug, CompositeTemplate)]
@@ -88,8 +105,8 @@ pub struct FlacsmithWindow {
 
     /// Slide-in editor panel (kreiran u constructed, obmotava glavni sadržaj).
     pub editor: RefCell<Option<EditorPanel>>,
-    /// Per-track redovi u editoru: (id pesme, entry za broj, entry za naziv).
-    pub editor_track_rows: RefCell<Vec<(u64, gtk::Entry, adw::EntryRow)>>,
+    /// Per-track redovi u editoru.
+    pub editor_track_rows: RefCell<Vec<TrackRow>>,
     /// Snapshot originalnih tagova (po id-u) za "Reset Tags".
     pub original_files: RefCell<std::collections::HashMap<u64, AudioFile>>,
 
