@@ -107,6 +107,8 @@ pub struct FlacsmithWindow {
     pub editor: RefCell<Option<EditorPanel>>,
     /// Per-track redovi u editoru.
     pub editor_track_rows: RefCell<Vec<TrackRow>>,
+    /// `true` kad su numere u editoru grupisane po diskovima (multi-disc album).
+    pub editor_grouped: std::cell::Cell<bool>,
     /// Snapshot originalnih tagova (po id-u) za "Reset Tags".
     pub original_files: RefCell<std::collections::HashMap<u64, AudioFile>>,
 
@@ -224,6 +226,7 @@ impl Default for FlacsmithWindow {
             cover_embedded_src: RefCell::new(None),
             editor: RefCell::new(None),
             editor_track_rows: RefCell::new(Vec::new()),
+            editor_grouped: std::cell::Cell::new(false),
             original_files: RefCell::new(std::collections::HashMap::new()),
             input_tracks_row: TemplateChild::default(),
             input_duration_row: TemplateChild::default(),

@@ -10,11 +10,17 @@ fn next_id() -> u64 {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Metapodaci pročitani iz FLAC fajla (StreamInfo + vorbis komentari + cover).
+/// Metapodaci pročitani iz audio fajla (properties + tagovi + cover), bilo kog formata.
 #[derive(Debug, Clone, Default)]
-pub struct FlacMeta {
+pub struct TrackMeta {
     pub sample_rate: u32,
     pub bit_depth: u8,
+    /// Bitrate u kbps (za lossy formate; FLAC i sl. nemaju fiksan bitrate prikaz).
+    pub bitrate_kbps: Option<u32>,
+    /// Kratka oznaka kodeka (FLAC, MP3, Opus, AAC, WAV…).
+    pub codec: String,
+    /// `true` za lossless formate (FLAC, WAV, AIFF, APE, WavPack).
+    pub lossless: bool,
     pub total_ms: u64,
     pub has_cover: bool,
     pub title: Option<String>,
@@ -42,6 +48,12 @@ pub struct AudioFile {
     pub filename: String,
     pub sample_rate: u32,
     pub bit_depth: u8,
+    /// Bitrate u kbps (lossy formati); None za lossless.
+    pub bitrate_kbps: Option<u32>,
+    /// Kratka oznaka kodeka (FLAC, MP3, Opus, AAC…).
+    pub codec: String,
+    /// `true` za lossless formate.
+    pub lossless: bool,
     /// Veličina fajla; za CUE numeru je procena srazmerna trajanju.
     pub file_size: u64,
     /// Trajanje izvornog fajla u ms (0 ako nepoznato).
@@ -82,7 +94,7 @@ impl AudioFile {
             .to_string();
 
         let file_size = std::fs::metadata(&path).ok()?.len();
-        let meta = Self::read_flac_metadata(&path)?;
+        let meta = Self::read_metadata(&path)?;
 
         Some(AudioFile {
             id: next_id(),
@@ -90,6 +102,9 @@ impl AudioFile {
             filename,
             sample_rate: meta.sample_rate,
             bit_depth: meta.bit_depth,
+            bitrate_kbps: meta.bitrate_kbps,
+            codec: meta.codec.clone(),
+            lossless: meta.lossless,
             file_size,
             total_ms: meta.total_ms,
             selected: true,
@@ -110,8 +125,8 @@ impl AudioFile {
     }
 
     /// Sakuplja jedan ili više `AudioFile`-ova iz date putanje:
-    /// - `.cue`  → razdvaja na pojedinačne numere
-    /// - `.flac` → ako postoji sibling `.cue` (jedan fajl album) razdvaja, inače jedna pesma
+    /// - `.cue`        → razdvaja na pojedinačne numere
+    /// - audio fajl    → ako postoji sibling `.cue` (jedan fajl album) razdvaja, inače jedna pesma
     pub fn collect_from_path(path: PathBuf) -> Vec<AudioFile> {
         let ext = path
             .extension()
@@ -128,7 +143,7 @@ impl AudioFile {
                 }
                 Vec::new()
             }
-            Some("flac") => {
+            Some(e) if is_audio_ext(e) => {
                 // Tražimo sibling CUE (album.flac → album.cue). Samo single-file CUE
                 // se automatski širi; multi-disc CUE korisnik dodaje direktno (.cue).
                 if let Some(cue_path) = cue_sheet::find_cue_for_flac(&path) {
@@ -154,7 +169,7 @@ impl AudioFile {
         let single = sheet.is_single_file();
 
         // Keširamo metapodatke po izvornom fajlu (single-file CUE → čitamo jednom).
-        let mut meta_cache: HashMap<PathBuf, (FlacMeta, u64)> = HashMap::new();
+        let mut meta_cache: HashMap<PathBuf, (TrackMeta, u64)> = HashMap::new();
         let mut result = Vec::new();
 
         for track in &sheet.tracks {
@@ -185,7 +200,7 @@ impl AudioFile {
                 Some(m) => m.clone(),
                 None => {
                     let file_size = std::fs::metadata(&source).map(|m| m.len()).unwrap_or(0);
-                    let meta = Self::read_flac_metadata(&source).unwrap_or_default();
+                    let meta = Self::read_metadata(&source).unwrap_or_default();
                     let entry = (meta, file_size);
                     meta_cache.insert(source.clone(), entry.clone());
                     entry
@@ -220,6 +235,9 @@ impl AudioFile {
                 filename,
                 sample_rate: meta.sample_rate,
                 bit_depth: meta.bit_depth,
+                bitrate_kbps: meta.bitrate_kbps,
+                codec: meta.codec.clone(),
+                lossless: meta.lossless,
                 file_size: track_size,
                 total_ms,
                 selected: true,
@@ -245,81 +263,78 @@ impl AudioFile {
         result
     }
 
-    fn read_flac_metadata(path: &PathBuf) -> Option<FlacMeta> {
-        let tag = metaflac::Tag::read_from_path(path).ok()?;
+    /// Čita metapodatke + audio properties + cover iz bilo kog formata koji lofty
+    /// podržava (FLAC, MP3, M4A/AAC, Opus, Vorbis, WAV, AIFF, APE, WavPack…).
+    fn read_metadata(path: &Path) -> Option<TrackMeta> {
+        use lofty::file::AudioFile as _;
+        use lofty::file::TaggedFileExt;
+        use lofty::prelude::{Accessor, ItemKey};
 
-        let streaminfo = tag.get_streaminfo()?;
-        let sample_rate = streaminfo.sample_rate;
-        let bit_depth = streaminfo.bits_per_sample as u8;
-        let total_ms = if sample_rate > 0 {
-            streaminfo.total_samples * 1000 / sample_rate as u64
-        } else {
-            0
-        };
+        let tagged = lofty::read_from_path(path).ok()?;
+        let props = tagged.properties();
+        let sample_rate = props.sample_rate().unwrap_or(0);
+        let bit_depth = props.bit_depth().unwrap_or(0);
+        let bitrate_kbps = props.audio_bitrate();
+        let total_ms = props.duration().as_millis() as u64;
+        let (codec, lossless) = codec_label(tagged.file_type());
 
-        let has_cover = tag.pictures().next().is_some();
-
-        let mut meta = FlacMeta {
+        let mut meta = TrackMeta {
             sample_rate,
             bit_depth,
+            bitrate_kbps,
+            codec,
+            lossless,
             total_ms,
-            has_cover,
             ..Default::default()
         };
 
-        if let Some(vorbis) = tag.vorbis_comments() {
-            let first = |key: &str| {
-                vorbis
-                    .get(key)
-                    .and_then(|v| v.first())
-                    .map(|s| s.to_string())
-            };
-            meta.title = first("TITLE");
-            // TRACKNUMBER može biti "3", "03" ili "3/12" — uzimamo deo pre '/'.
-            meta.track_number = first("TRACKNUMBER")
-                .and_then(|s| s.split('/').next().unwrap_or("").trim().parse::<u32>().ok());
-            // TRACKTOTAL/TOTALTRACKS, ili deo posle '/' u TRACKNUMBER ("3/12").
-            meta.total_tracks = first("TRACKTOTAL")
-                .or_else(|| first("TOTALTRACKS"))
-                .or_else(|| {
-                    first("TRACKNUMBER")
-                        .and_then(|s| s.split('/').nth(1).map(|x| x.trim().to_string()))
-                })
-                .and_then(|s| s.trim().parse::<u32>().ok());
-            meta.artist = vorbis
-                .artist()
-                .and_then(|a| a.first().map(|s| s.to_string()));
-            meta.album = vorbis
-                .album()
-                .and_then(|a| a.first().map(|s| s.to_string()));
-            meta.album_artist = first("ALBUMARTIST").or_else(|| first("ALBUM ARTIST"));
-            meta.year = first("DATE").or_else(|| first("YEAR"));
-            meta.genre = first("GENRE");
-            // DISCNUMBER može biti "1" ili "1/2"; uzimamo deo pre '/'.
-            meta.disc_number = first("DISCNUMBER")
-                .and_then(|s| s.split('/').next().unwrap_or("").trim().parse::<u32>().ok());
-            // DISCTOTAL/TOTALDISCS, ili deo posle '/' u DISCNUMBER ("1/2").
-            meta.disc_total = first("DISCTOTAL")
-                .or_else(|| first("TOTALDISCS"))
-                .or_else(|| {
-                    first("DISCNUMBER")
-                        .and_then(|s| s.split('/').nth(1).map(|x| x.trim().to_string()))
-                })
-                .and_then(|s| s.trim().parse::<u32>().ok());
-            // COMPILATION=1 (iTunes/standard) → kompilacija (Various Artists).
-            meta.compilation = first("COMPILATION")
-                .map(|s| s.trim() == "1" || s.trim().eq_ignore_ascii_case("true"))
+        // Lofty `Accessor` mapira standardne pojmove na format-specifične ključeve
+        // (vorbis TRACKNUMBER, ID3 TRCK, MP4 atomi…) automatski.
+        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+            meta.has_cover = tag.picture_count() > 0;
+            meta.title = tag.title().map(|s| s.to_string());
+            meta.track_number = tag.track();
+            meta.total_tracks = tag.track_total();
+            meta.artist = tag.artist().map(|s| s.to_string());
+            meta.album = tag.album().map(|s| s.to_string());
+            meta.album_artist = tag.get_string(&ItemKey::AlbumArtist).map(|s| s.to_string());
+            // Godina: pun datum (RecordingDate) ako postoji, inače Year, inače props.
+            meta.year = tag
+                .get_string(&ItemKey::RecordingDate)
+                .or_else(|| tag.get_string(&ItemKey::Year))
+                .map(|s| s.to_string())
+                .or_else(|| tag.year().map(|y| y.to_string()));
+            meta.genre = tag.genre().map(|s| s.to_string());
+            meta.disc_number = tag.disk();
+            meta.disc_total = tag.disk_total();
+            meta.compilation = tag
+                .get_string(&ItemKey::FlagCompilation)
+                .map(|v| v.trim() == "1" || v.trim().eq_ignore_ascii_case("true"))
                 .unwrap_or(false);
         }
 
         Some(meta)
     }
 
-    /// Čita bytes prvog embedovanog cover-a iz FLAC-a (PICTURE blok).
+    /// Čita bytes prvog embedovanog cover-a iz bilo kog formata (lofty picture).
     pub fn read_embedded_cover(path: &Path) -> Option<Vec<u8>> {
-        let tag = metaflac::Tag::read_from_path(path).ok()?;
-        let picture = tag.pictures().next()?;
-        Some(picture.data.clone())
+        use lofty::file::TaggedFileExt;
+        let tagged = lofty::read_from_path(path).ok()?;
+        let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
+        let pic = tag.pictures().first()?;
+        Some(pic.data().to_vec())
+    }
+
+    /// Prikaz kvaliteta: "16-bit / 44.1 kHz" za lossless, "320 kbps / 44.1 kHz" za lossy.
+    pub fn quality_string(&self) -> String {
+        let khz = self.sample_rate as f64 / 1000.0;
+        if self.bit_depth > 0 {
+            format!("{}-bit / {:.1} kHz", self.bit_depth, khz)
+        } else if let Some(k) = self.bitrate_kbps {
+            format!("{} kbps / {:.1} kHz", k, khz)
+        } else {
+            format!("{:.1} kHz", khz)
+        }
     }
 
     /// Naziv za prikaz u listi: za CUE numeru "NN - Naslov", inače ime fajla.
@@ -382,11 +397,38 @@ impl AudioFile {
     }
 
     pub fn format_quality(&self) -> String {
-        format!(
-            "{}-bit / {:.1} kHz",
-            self.bit_depth,
-            self.sample_rate as f64 / 1000.0
-        )
+        self.quality_string()
+    }
+}
+
+/// Audio ekstenzije koje umemo da učitamo (lofty čita tagove, ffmpeg konvertuje).
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "flac", "mp3", "m4a", "m4b", "mp4", "aac", "ogg", "oga", "opus", "spx", "wav",
+    "wave", "aiff", "aif", "aifc", "ape", "wv",
+];
+
+/// `true` ako je ekstenzija (bez tačke, lowercase) podržan audio format.
+pub fn is_audio_ext(ext: &str) -> bool {
+    AUDIO_EXTENSIONS.contains(&ext)
+}
+
+/// Kratka oznaka kodeka + da li je lossless, iz lofty `FileType`.
+fn codec_label(ft: lofty::file::FileType) -> (String, bool) {
+    use lofty::file::FileType;
+    match ft {
+        FileType::Flac => ("FLAC".to_string(), true),
+        FileType::Wav => ("WAV".to_string(), true),
+        FileType::Aiff => ("AIFF".to_string(), true),
+        FileType::Ape => ("APE".to_string(), true),
+        FileType::WavPack => ("WavPack".to_string(), true),
+        FileType::Mpeg => ("MP3".to_string(), false),
+        FileType::Opus => ("Opus".to_string(), false),
+        FileType::Vorbis => ("Vorbis".to_string(), false),
+        FileType::Speex => ("Speex".to_string(), false),
+        FileType::Aac => ("AAC".to_string(), false),
+        // MP4 kontejner može nositi AAC (lossy) ili ALAC (lossless) — ne znamo pouzdano.
+        FileType::Mp4 => ("AAC/ALAC".to_string(), false),
+        _ => ("Audio".to_string(), false),
     }
 }
 

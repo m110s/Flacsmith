@@ -300,7 +300,7 @@
                           <object class="GtkButton" id="write_tags_button">
                             <property name="label">Write Tags</property>
                             <property name="sensitive">false</property>
-                            <property name="tooltip-text">Write tags and cover to the original FLAC files</property>
+                            <property name="tooltip-text">Write tags and cover to the original files</property>
                             <style>
                               <class name="flat" />
                             </style>
@@ -462,7 +462,7 @@
                                               <object class="GtkLabel">
                                                 <property
                                                                                                     name="label"
-                                                                                                >Supported formats: FLAC</property>
+                                                                                                >Supported formats: FLAC, MP3, M4A, Opus, OGG, WAV, AIFF…</property>
                                                 <style>
                                                   <class name="accent" />
                                                   <class name="caption" />
