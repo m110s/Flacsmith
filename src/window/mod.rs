@@ -71,6 +71,24 @@ impl FlacsmithWindow {
             }
         ));
 
+        // Tag Edit button — otvori/zatvori tag editor panel
+        imp.tag_edit_button.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.toggle_panel("tag-edit");
+            }
+        ));
+
+        // File Edit button — otvori/zatvori file rename panel
+        imp.file_edit_button.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.toggle_panel("file-edit");
+            }
+        ));
+
         // Setup Drag and Drop
         self.setup_drag_and_drop();
         self.setup_album_header_dnd();
@@ -303,10 +321,47 @@ impl FlacsmithWindow {
 
         imp.content_stack.set_visible_child_name("files");
         imp.write_tags_button.set_sensitive(true);
+        imp.tag_edit_button.set_sensitive(true);
+
+        // Kod CUE albuma numere su virtuelne — na disku je jedan fizički fajl. Nema
+        // šta da se preimenuje per-track, pa onemogući File Edit (Tag Edit ostaje).
+        let is_cue = imp
+            .audio_files
+            .borrow()
+            .iter()
+            .any(|f| f.cue_track.is_some());
+        imp.file_edit_button.set_sensitive(!is_cue);
+        imp.file_edit_button.set_tooltip_text(Some(if is_cue {
+            "File rename unavailable for CUE albums (single physical file)"
+        } else {
+            "Rename files by tag pattern"
+        }));
+
+        // Snapshot originalnih imena za "Reset Names" — preskoči ako je ovo reload
+        // posle rename/reset (preserve_names), da se iskon ne pregazi.
+        if imp.preserve_names.get() {
+            imp.preserve_names.set(false);
+        } else {
+            let paths: Vec<_> = imp
+                .audio_files
+                .borrow()
+                .iter()
+                .map(|f| f.path.clone())
+                .collect();
+            imp.original_names.replace(paths);
+        }
+
         self.update_button_states();
         self.update_album_header();
         self.update_conversion_info();
         self.update_write_tags_state();
+
+        // Odložena potvrda (rename/reset) — prikaži je posle "Reading…" toasta reload-a.
+        if let Some(msg) = imp.pending_toast.borrow_mut().take() {
+            let toast = adw::Toast::new(&msg);
+            toast.set_timeout(3);
+            imp.toast_overlay.add_toast(toast);
+        }
     }
 
     fn remove_all_files(&self) {
@@ -333,6 +388,8 @@ impl FlacsmithWindow {
         imp.remove_files_button.set_sensitive(false);
         imp.convert_button.set_sensitive(false);
         imp.write_tags_button.set_sensitive(false);
+        imp.file_edit_button.set_sensitive(false);
+        imp.tag_edit_button.set_sensitive(false);
 
         // Reset conversion info
         self.update_conversion_info();
@@ -1155,18 +1212,9 @@ impl FlacsmithWindow {
 
         imp.cover_button.add_controller(drop_target);
 
-        // Edit dugme — otvara slide-in editor panel.
-        imp.album_edit_button.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.open_editor_panel();
-            }
-        ));
     }
 
-    /// Pravi slide-in editor panel: obmotava postojeći sadržaj u `AdwOverlaySplitView`
-    /// (panel je end-sidebar u overlay modu, kao "Piece map" u torrenter projektu).
+    /// Pravi slide-in panel koji sadrži dve stranice: "tag-edit" i "file-edit".
     fn setup_editor_panel(&self) {
         let imp = self.imp();
 
@@ -1174,13 +1222,10 @@ impl FlacsmithWindow {
         overlay.set_sidebar_position(gtk::PackType::End);
         overlay.set_collapsed(true);
         overlay.set_show_sidebar(false);
-        // Panel zauzima celu širinu main (tracks) oblasti.
         overlay.set_sidebar_width_fraction(1.0);
         overlay.set_min_sidebar_width(360.0);
         overlay.set_max_sidebar_width(100000.0);
 
-        // Obmotaj SAMO content (tracks) oblast — toast_overlay je dete content
-        // NavigationPage-a — pa editor bude tačno širine main area.
         let toast = imp.toast_overlay.get();
         if let Some(page) = toast.parent().and_downcast::<adw::NavigationPage>() {
             page.set_child(None::<&gtk::Widget>);
@@ -1188,28 +1233,29 @@ impl FlacsmithWindow {
             page.set_child(Some(&overlay));
         }
 
-        // --- Panel ---
-        let toolbar = adw::ToolbarView::new();
+        // GtkStack kao sidebar — prebacuje između tag-edit i file-edit stranica.
+        let panel_stack = gtk::Stack::new();
+        panel_stack.set_transition_type(gtk::StackTransitionType::None);
 
-        let header = adw::HeaderBar::new();
-        header.set_show_end_title_buttons(false);
-        header.set_show_start_title_buttons(false);
-        header.set_title_widget(Some(&adw::WindowTitle::new("Edit Album", "")));
-        let close_btn = gtk::Button::with_label("Close");
-        close_btn.add_css_class("flat");
-        close_btn.add_css_class("close-edit-btn");
-        close_btn.set_tooltip_text(Some("Close editor"));
-        header.pack_end(&close_btn);
-        toolbar.add_top_bar(&header);
+        // ── TAG EDIT stranica ──────────────────────────────────────────────────
+        let tag_toolbar = adw::ToolbarView::new();
+        let tag_header = adw::HeaderBar::new();
+        tag_header.set_show_end_title_buttons(false);
+        tag_header.set_show_start_title_buttons(false);
+        tag_header.set_title_widget(Some(&adw::WindowTitle::new("Tag Edit", "")));
+        let tag_close_btn = gtk::Button::with_label("Close");
+        tag_close_btn.add_css_class("flat");
+        tag_close_btn.add_css_class("close-edit-btn");
+        tag_close_btn.set_tooltip_text(Some("Close editor"));
+        tag_header.pack_end(&tag_close_btn);
+        tag_toolbar.add_top_bar(&tag_header);
 
-        // Telo — Album fiksan gore, Tracks u kontejneru fiksne veličine sa scroll-om.
         let body = gtk::Box::new(gtk::Orientation::Vertical, 18);
         body.set_margin_top(18);
         body.set_margin_bottom(18);
         body.set_margin_start(18);
         body.set_margin_end(18);
 
-        // Album sekcija (fiksna).
         let album_group = adw::PreferencesGroup::new();
         album_group.set_title("Album");
         let album_row = adw::EntryRow::new();
@@ -1243,16 +1289,16 @@ impl FlacsmithWindow {
             add_select_all_on_focus(row);
         }
 
-        // "Various Artists" — kompilacija: upiše COMPILATION=1 i otkrije per-track Artist.
         let va_switch = adw::SwitchRow::new();
         va_switch.set_title("Various Artists");
         va_switch.set_subtitle("Compilation — set per-track artists below");
         album_group.add(&va_switch);
 
-        // "Clean tags" prekidač — pri upisu briše sve ostale (strane) tagove.
         let clean_tags_switch = adw::SwitchRow::new();
         clean_tags_switch.set_title("Remove all other tags");
-        clean_tags_switch.set_subtitle("On write, keep only standard tags (delete composer, comment, encoder…)");
+        clean_tags_switch.set_subtitle(
+            "On write, keep only standard tags (delete composer, comment, encoder…)",
+        );
         clean_tags_switch.set_active(AppSettings::load().clean_foreign_tags);
         album_group.add(&clean_tags_switch);
         clean_tags_switch.connect_active_notify(|sw| {
@@ -1261,7 +1307,6 @@ impl FlacsmithWindow {
             let _ = s.save();
         });
 
-        // Tracks heading + kontejner fiksne veličine (Frame + ScrolledWindow).
         let tracks_heading = gtk::Label::new(Some("Tracks"));
         tracks_heading.set_halign(gtk::Align::Start);
         tracks_heading.add_css_class("heading");
@@ -1284,27 +1329,106 @@ impl FlacsmithWindow {
         body.append(&album_group);
         body.append(&tracks_heading);
         body.append(&tracks_frame);
-        toolbar.set_content(Some(&body));
+        tag_toolbar.set_content(Some(&body));
 
-        // Dno: Reset Tags (levo) + Apply (desno) — isti format kao Remove/Convert.
-        let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        bottom.set_margin_top(12);
-        bottom.set_margin_bottom(12);
-        bottom.set_margin_start(12);
-        bottom.set_margin_end(12);
-        bottom.set_homogeneous(true);
+        let tag_bottom = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        tag_bottom.set_margin_top(12);
+        tag_bottom.set_margin_bottom(12);
+        tag_bottom.set_margin_start(12);
+        tag_bottom.set_margin_end(12);
+        tag_bottom.set_homogeneous(true);
         let reset_btn = gtk::Button::with_label("Reset Tags");
         reset_btn.add_css_class("destructive-action");
-        let apply_btn = gtk::Button::with_label("Apply");
+        let apply_btn = gtk::Button::with_label("Apply Tags");
         apply_btn.add_css_class("suggested-action");
-        bottom.append(&reset_btn);
-        bottom.append(&apply_btn);
-        toolbar.add_bottom_bar(&bottom);
+        tag_bottom.append(&reset_btn);
+        tag_bottom.append(&apply_btn);
+        tag_toolbar.add_bottom_bar(&tag_bottom);
 
-        overlay.set_sidebar(Some(&toolbar));
+        panel_stack.add_named(&tag_toolbar, Some("tag-edit"));
 
-        // Klik na levi sidebar (van editora) zatvara editor — ne troši event,
-        // pa klik na profil/dugme i dalje radi.
+        // ── FILE EDIT stranica ─────────────────────────────────────────────────
+        let file_toolbar = adw::ToolbarView::new();
+        let file_header = adw::HeaderBar::new();
+        file_header.set_show_end_title_buttons(false);
+        file_header.set_show_start_title_buttons(false);
+        file_header.set_title_widget(Some(&adw::WindowTitle::new("File Edit", "")));
+        let file_close_btn = gtk::Button::with_label("Close");
+        file_close_btn.add_css_class("flat");
+        file_close_btn.add_css_class("close-edit-btn");
+        file_close_btn.set_tooltip_text(Some("Close editor"));
+        file_header.pack_end(&file_close_btn);
+        file_toolbar.add_top_bar(&file_header);
+
+        let file_body = gtk::Box::new(gtk::Orientation::Vertical, 18);
+        file_body.set_margin_top(18);
+        file_body.set_margin_bottom(18);
+        file_body.set_margin_start(18);
+        file_body.set_margin_end(18);
+
+        // Pattern sekcija.
+        let pattern_group = adw::PreferencesGroup::new();
+        pattern_group.set_title("File Name Pattern");
+        pattern_group.set_description(Some(
+            "%n = track number  •  %t = title  •  %a = artist  •  %d = disc",
+        ));
+
+        let pattern_strings = gtk::StringList::new(&[
+            "%n - %t",
+            "%n. %t",
+            "%n - %a - %t",
+            "%n. %a - %t",
+            "%t",
+            "%d-%n - %t",
+            "%d.%n. %t",
+            "%d.%n. %a - %t",
+        ]);
+        let pattern_combo = adw::ComboRow::new();
+        pattern_combo.set_title("Pattern");
+        pattern_combo.set_model(Some(&pattern_strings));
+        pattern_group.add(&pattern_combo);
+
+        // Preview heading + lista — kako će UČITANE pesme izgledati nakon preimenovanja.
+        // Bez card/separatora: pesme jedna ispod druge na pozadini panela.
+        let preview_heading = gtk::Label::new(Some("Preview"));
+        preview_heading.set_halign(gtk::Align::Start);
+        preview_heading.add_css_class("heading");
+
+        let preview_list = gtk::ListBox::new();
+        preview_list.set_selection_mode(gtk::SelectionMode::None);
+        preview_list.set_show_separators(false);
+        preview_list.add_css_class("background");
+
+        let preview_scroll = gtk::ScrolledWindow::new();
+        preview_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
+        preview_scroll.set_vexpand(true);
+        preview_scroll.set_child(Some(&preview_list));
+
+        file_body.append(&pattern_group);
+        file_body.append(&preview_heading);
+        file_body.append(&preview_scroll);
+        file_toolbar.set_content(Some(&file_body));
+
+        // Dno: Reset Names (levo) + Rename Files (desno) — isti format kao Reset/Apply Tags.
+        let file_bottom = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        file_bottom.set_margin_top(12);
+        file_bottom.set_margin_bottom(12);
+        file_bottom.set_margin_start(12);
+        file_bottom.set_margin_end(12);
+        file_bottom.set_homogeneous(true);
+        let reset_names_btn = gtk::Button::with_label("Reset Names");
+        reset_names_btn.add_css_class("destructive-action");
+        let rename_btn = gtk::Button::with_label("Rename Files");
+        rename_btn.add_css_class("suggested-action");
+        file_bottom.append(&reset_names_btn);
+        file_bottom.append(&rename_btn);
+        file_toolbar.add_bottom_bar(&file_bottom);
+
+        panel_stack.add_named(&file_toolbar, Some("file-edit"));
+
+        overlay.set_sidebar(Some(&panel_stack));
+
+        // Klik na levi sidebar zatvara panel.
         if let Some(split) = self.content().and_downcast::<adw::NavigationSplitView>() {
             if let Some(sidebar_page) = split.sidebar() {
                 let click = gtk::GestureClick::new();
@@ -1335,13 +1459,19 @@ impl FlacsmithWindow {
             tracks_list,
         }));
 
-        // VA switch: prikaži/sakrij per-track Artist + prefiluj Album Artist ako prazan.
+        imp.file_editor.replace(Some(imp::FileEditPanel {
+            pattern_combo: pattern_combo.clone(),
+            preview_list: preview_list.clone(),
+        }));
+
+        imp.panel_stack.replace(Some(panel_stack));
+
+        // VA switch signali.
         if let Some(editor) = imp.editor.borrow().clone() {
             editor.va_switch.connect_active_notify(glib::clone!(
                 #[weak(rename_to = window)]
                 self,
                 move |sw| {
-                    // Prvo izvuci artist_row iz panela (kratko zaposlen borrow), pa deluj.
                     let artist_row = window
                         .imp()
                         .editor
@@ -1349,8 +1479,6 @@ impl FlacsmithWindow {
                         .as_ref()
                         .map(|e| e.artist_row.clone());
                     if let Some(artist_row) = artist_row {
-                        // VA uključen → Album Artist postaje "Various Artists"
-                        // (osim ako korisnik već nije sam upisao "Various Artists").
                         if sw.is_active()
                             && !artist_row.text().trim().eq_ignore_ascii_case("various artists")
                         {
@@ -1360,7 +1488,6 @@ impl FlacsmithWindow {
                     window.update_editor_track_visibility();
                 }
             ));
-            // Total discs promena → otkrij/sakrij per-track disc# polja.
             editor.disc_total_row.connect_changed(glib::clone!(
                 #[weak(rename_to = window)]
                 self,
@@ -1370,7 +1497,23 @@ impl FlacsmithWindow {
             ));
         }
 
-        close_btn.connect_clicked(glib::clone!(
+        // Pattern combo promjena → osvježi preview.
+        pattern_combo.connect_selected_notify(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.update_rename_preview();
+            }
+        ));
+
+        tag_close_btn.connect_clicked(glib::clone!(
+            #[weak]
+            overlay,
+            move |_| {
+                overlay.set_show_sidebar(false);
+            }
+        ));
+        file_close_btn.connect_clicked(glib::clone!(
             #[weak]
             overlay,
             move |_| {
@@ -1385,7 +1528,6 @@ impl FlacsmithWindow {
                 window.apply_editor();
             }
         ));
-
         reset_btn.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -1393,10 +1535,24 @@ impl FlacsmithWindow {
                 window.reset_editor_tags();
             }
         ));
+        rename_btn.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.rename_files();
+            }
+        ));
+        reset_names_btn.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.reset_names();
+            }
+        ));
     }
 
-    /// Otvara editor: popuni album polja + per-track redove iz trenutnih fajlova.
-    fn open_editor_panel(&self) {
+    /// Otvori panel na zadatoj stranici, ili zatvori ako je već otvorena.
+    fn toggle_panel(&self, page: &str) {
         let imp = self.imp();
         let editor = match imp.editor.borrow().clone() {
             Some(e) => e,
@@ -1405,7 +1561,31 @@ impl FlacsmithWindow {
         if imp.audio_files.borrow().is_empty() {
             return;
         }
-        self.populate_editor(&editor);
+
+        let already_showing = editor.split.shows_sidebar()
+            && imp
+                .panel_stack
+                .borrow()
+                .as_ref()
+                .and_then(|s| s.visible_child_name())
+                .as_deref()
+                == Some(page);
+
+        if already_showing {
+            editor.split.set_show_sidebar(false);
+            return;
+        }
+
+        if let Some(stack) = imp.panel_stack.borrow().clone() {
+            stack.set_visible_child_name(page);
+        }
+
+        if page == "tag-edit" {
+            self.populate_editor(&editor);
+        } else {
+            self.update_rename_preview();
+        }
+
         editor.split.set_show_sidebar(true);
     }
 
@@ -1863,6 +2043,186 @@ impl FlacsmithWindow {
         }
     }
 
+    /// Osvježi preview listu — kako će svaka UČITANA pesma izgledati nakon preimenovanja.
+    fn update_rename_preview(&self) {
+        let imp = self.imp();
+        let fe = match imp.file_editor.borrow().clone() {
+            Some(fe) => fe,
+            None => return,
+        };
+        let pattern = match fe.pattern_combo.selected_item() {
+            Some(obj) => obj
+                .downcast::<gtk::StringObject>()
+                .map(|s| s.string().to_string())
+                .unwrap_or_default(),
+            None => return,
+        };
+
+        // Očisti listu pa dodaj red po fajlu.
+        while let Some(child) = fe.preview_list.first_child() {
+            fe.preview_list.remove(&child);
+        }
+
+        let files = imp.audio_files.borrow();
+        for file in files.iter() {
+            let new_stem = apply_rename_pattern(&pattern, file);
+            let ext = file
+                .path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or_default();
+            let new_name = format!("{}.{}", new_stem, ext);
+
+            let label = gtk::Label::new(Some(&new_name));
+            label.set_halign(gtk::Align::Start);
+            label.set_xalign(0.0);
+            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            label.set_margin_top(8);
+            label.set_margin_bottom(8);
+            label.set_margin_start(12);
+            label.set_margin_end(12);
+
+            let row = gtk::ListBoxRow::new();
+            row.set_selectable(false);
+            row.set_activatable(false);
+            row.set_child(Some(&label));
+            fe.preview_list.append(&row);
+        }
+    }
+
+    /// Vrati fajlove na originalna imena (snapshot iz `original_names`).
+    fn reset_names(&self) {
+        let imp = self.imp();
+
+        let originals = imp.original_names.borrow().clone();
+        let current: Vec<_> = imp
+            .audio_files
+            .borrow()
+            .iter()
+            .map(|f| f.path.clone())
+            .collect();
+
+        if originals.is_empty() || originals.len() != current.len() {
+            let toast = adw::Toast::new("No original names to restore");
+            imp.toast_overlay.add_toast(toast);
+            return;
+        }
+
+        let mut restored = 0u32;
+        let mut errors = 0u32;
+        for (cur, orig) in current.iter().zip(originals.iter()) {
+            if cur == orig {
+                continue;
+            }
+            if cur.exists() {
+                match std::fs::rename(cur, orig) {
+                    Ok(_) => restored += 1,
+                    Err(e) => {
+                        eprintln!("Reset name error {}: {}", cur.display(), e);
+                        errors += 1;
+                    }
+                }
+            }
+        }
+
+        let msg = if errors == 0 {
+            format!("Restored {} name(s)", restored)
+        } else {
+            format!("Restored {}, {} error(s)", restored, errors)
+        };
+
+        if restored > 0 {
+            // Zatvori panel da toast (iza panela) bude vidljiv.
+            if let Some(e) = imp.editor.borrow().clone() {
+                e.split.set_show_sidebar(false);
+            }
+            // Potvrda se prikazuje posle reload-a (da je "Reading…" toast ne pregazi).
+            imp.pending_toast.replace(Some(msg));
+            imp.preserve_names.set(true);
+            self.clear_all_files();
+            self.add_files(originals);
+        } else {
+            imp.toast_overlay.add_toast(adw::Toast::new(&msg));
+        }
+    }
+
+    /// Preimenuje sve učitane fajlove prema odabranom patternu.
+    fn rename_files(&self) {
+        let imp = self.imp();
+        let fe = match imp.file_editor.borrow().clone() {
+            Some(fe) => fe,
+            None => return,
+        };
+        let pattern = match fe.pattern_combo.selected_item() {
+            Some(obj) => obj
+                .downcast::<gtk::StringObject>()
+                .map(|s| s.string().to_string())
+                .unwrap_or_default(),
+            None => return,
+        };
+
+        let mut renamed = 0u32;
+        let mut errors = 0u32;
+
+        let files: Vec<_> = imp.audio_files.borrow().clone();
+        for file in &files {
+            let new_stem = apply_rename_pattern(&pattern, file);
+            let path = &file.path;
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or_default();
+            let new_name = format!("{}.{}", new_stem, ext);
+            let new_path = path.with_file_name(&new_name);
+
+            if new_path == *path {
+                continue;
+            }
+            match std::fs::rename(path, &new_path) {
+                Ok(_) => renamed += 1,
+                Err(e) => {
+                    eprintln!("Rename error {}: {}", path.display(), e);
+                    errors += 1;
+                }
+            }
+        }
+
+        let msg = if errors == 0 {
+            format!("Renamed {} file(s)", renamed)
+        } else {
+            format!("Renamed {}, {} error(s)", renamed, errors)
+        };
+
+        // Ponovo učitaj fajlove sa novim imenima.
+        if renamed > 0 {
+            let new_paths: Vec<_> = files
+                .iter()
+                .map(|f| {
+                    let new_stem = apply_rename_pattern(&pattern, f);
+                    let ext = f
+                        .path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or_default();
+                    f.path.with_file_name(format!("{}.{}", new_stem, ext))
+                })
+                .filter(|p| p.exists())
+                .collect();
+            // Zatvori panel da toast (iza panela) bude vidljiv.
+            if let Some(e) = imp.editor.borrow().clone() {
+                e.split.set_show_sidebar(false);
+            }
+            // Potvrda se prikazuje posle reload-a (da je "Reading…" toast ne pregazi).
+            // Snapshot originalnih imena ostaje netaknut (Reset Names i dalje vraća iskon).
+            imp.pending_toast.replace(Some(msg));
+            imp.preserve_names.set(true);
+            self.clear_all_files();
+            self.add_files(new_paths);
+        } else {
+            imp.toast_overlay.add_toast(adw::Toast::new(&msg));
+        }
+    }
+
     fn clear_all_files(&self) {
         let imp = self.imp();
 
@@ -1890,6 +2250,8 @@ impl FlacsmithWindow {
         if imp.audio_files.borrow().is_empty() {
             imp.content_stack.set_visible_child_name("empty");
             imp.write_tags_button.set_sensitive(false);
+            imp.file_edit_button.set_sensitive(false);
+            imp.tag_edit_button.set_sensitive(false);
         }
     }
 
@@ -2227,6 +2589,42 @@ fn is_image_file(path: &std::path::Path) -> bool {
             .as_deref(),
         Some("jpg") | Some("jpeg") | Some("png") | Some("webp") | Some("bmp") | Some("gif")
     )
+}
+
+/// Primijeni rename pattern na jedan fajl i vrati novi stem (bez ekstenzije).
+/// %n = track number (00-padded), %t = title, %a = artist, %d = disc number
+fn apply_rename_pattern(pattern: &str, file: &crate::models::AudioFile) -> String {
+    let num = file
+        .track_number
+        .map(|n| format!("{:02}", n))
+        .unwrap_or_default();
+    let title = file.title.as_deref().unwrap_or("Unknown Title");
+    let artist = file
+        .artist
+        .as_deref()
+        .or(file.album_artist.as_deref())
+        .unwrap_or("Unknown Artist");
+    let disc = file
+        .disc_number
+        .map(|d| d.to_string())
+        .unwrap_or_default();
+
+    let result = pattern
+        .replace("%n", &num)
+        .replace("%t", title)
+        .replace("%a", artist)
+        .replace("%d", &disc);
+
+    // Ukloni znakove koji su problematični u imenima fajlova.
+    result
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            c => c,
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 fn format_duration(duration: std::time::Duration) -> String {

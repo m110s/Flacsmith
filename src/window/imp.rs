@@ -8,6 +8,14 @@ use libadwaita as adw;
 use libadwaita::subclass::prelude::*;
 use std::cell::RefCell;
 
+/// Widgeti File Edit panela (preименовање fajlova po tag patternu).
+#[derive(Debug, Clone)]
+pub struct FileEditPanel {
+    pub pattern_combo: adw::ComboRow,
+    /// Lista preview redova: kako će učitane pesme izgledati nakon preimenovanja.
+    pub preview_list: gtk::ListBox,
+}
+
 /// Widgeti slide-in editor panela (album-level polja + kontejner za per-track redove).
 #[derive(Debug, Clone)]
 pub struct EditorPanel {
@@ -67,6 +75,12 @@ pub struct FlacsmithWindow {
     pub write_tags_button: TemplateChild<gtk::Button>,
 
     #[template_child]
+    pub file_edit_button: TemplateChild<gtk::Button>,
+
+    #[template_child]
+    pub tag_edit_button: TemplateChild<gtk::Button>,
+
+    #[template_child]
     pub progress_box: TemplateChild<gtk::Box>,
 
     #[template_child]
@@ -92,8 +106,6 @@ pub struct FlacsmithWindow {
     #[template_child]
     pub album_meta_label: TemplateChild<gtk::Label>,
     #[template_child]
-    pub album_edit_button: TemplateChild<gtk::Button>,
-    #[template_child]
     pub cover_button: TemplateChild<gtk::Button>,
     #[template_child]
     pub cover_picture: TemplateChild<gtk::Image>,
@@ -103,14 +115,23 @@ pub struct FlacsmithWindow {
     /// Izvorni FLAC čiji embedovan cover koristimo (kad korisnik nije izabrao fajl).
     pub cover_embedded_src: RefCell<Option<std::path::PathBuf>>,
 
-    /// Slide-in editor panel (kreiran u constructed, obmotava glavni sadržaj).
+    /// Slide-in panel koji sadrži i Tag Edit i File Edit stranicu.
     pub editor: RefCell<Option<EditorPanel>>,
+    pub file_editor: RefCell<Option<FileEditPanel>>,
+    /// GtkStack unutar panela — prebacuje između "tag-edit" i "file-edit".
+    pub panel_stack: RefCell<Option<gtk::Stack>>,
     /// Per-track redovi u editoru.
     pub editor_track_rows: RefCell<Vec<TrackRow>>,
     /// `true` kad su numere u editoru grupisane po diskovima (multi-disc album).
     pub editor_grouped: std::cell::Cell<bool>,
     /// Snapshot originalnih tagova (po id-u) za "Reset Tags".
     pub original_files: RefCell<std::collections::HashMap<u64, AudioFile>>,
+    /// Snapshot originalnih putanja fajlova (poravnato po redosledu) za "Reset Names".
+    pub original_names: RefCell<Vec<std::path::PathBuf>>,
+    /// Kad je `true`, `finish_add_files` ne pregazi snapshot imena (reload posle rename).
+    pub preserve_names: std::cell::Cell<bool>,
+    /// Poruka koju treba prikazati kao toast NAKON reload-a (rename/reset potvrda).
+    pub pending_toast: RefCell<Option<String>>,
 
     // Input Info rows
     #[template_child]
@@ -219,15 +240,21 @@ impl Default for FlacsmithWindow {
             album_artist_label: TemplateChild::default(),
             album_title_label: TemplateChild::default(),
             album_meta_label: TemplateChild::default(),
-            album_edit_button: TemplateChild::default(),
             cover_button: TemplateChild::default(),
             cover_picture: TemplateChild::default(),
             cover_path: RefCell::new(None),
             cover_embedded_src: RefCell::new(None),
+            file_edit_button: TemplateChild::default(),
+            tag_edit_button: TemplateChild::default(),
             editor: RefCell::new(None),
+            file_editor: RefCell::new(None),
+            panel_stack: RefCell::new(None),
             editor_track_rows: RefCell::new(Vec::new()),
             editor_grouped: std::cell::Cell::new(false),
             original_files: RefCell::new(std::collections::HashMap::new()),
+            original_names: RefCell::new(Vec::new()),
+            preserve_names: std::cell::Cell::new(false),
+            pending_toast: RefCell::new(None),
             input_tracks_row: TemplateChild::default(),
             input_duration_row: TemplateChild::default(),
             input_size_row: TemplateChild::default(),
