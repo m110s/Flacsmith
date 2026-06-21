@@ -510,18 +510,23 @@
                                               <class name="dnd-area" />
                                             </style>
 
-                                            <!-- Music Icon -->
+                                            <!-- Default cover placeholder (umesto note) -->
                                             <child>
-                                              <object class="GtkImage">
-                                                <property
-                                                                                                    name="icon-name"
-                                                                                                >folder-music-symbolic</property>
-                                                <property
-                                                                                                    name="pixel-size"
-                                                                                                >96</property>
+                                              <object class="GtkFrame">
+                                                <property name="halign">center</property>
                                                 <style>
-                                                  <class name="accent" />
+                                                  <class name="empty-cover" />
                                                 </style>
+                                                <property name="child">
+                                                  <object class="GtkImage">
+                                                    <property
+                                                                                                        name="resource"
+                                                                                                    >/org/flacsmith/Flacsmith/cover-placeholder.png</property>
+                                                    <property
+                                                                                                        name="pixel-size"
+                                                                                                    >96</property>
+                                                  </object>
+                                                </property>
                                               </object>
                                             </child>
 

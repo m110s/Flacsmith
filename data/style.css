@@ -158,3 +158,10 @@
     border-color: @accent_bg_color;
     background-color: alpha(@accent_bg_color, 0.15);
 }
+
+/* Empty-state cover placeholder — zaobljeni uglovi + blaga senka (da se uklopi
+   u meku dashed zonu umesto oštrog kvadrata). */
+.empty-cover {
+    border-radius: 12px;
+    box-shadow: 0 2px 12px alpha(black, 0.22);
+}
