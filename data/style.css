@@ -81,9 +81,31 @@
     font-weight: bold;
 }
 
-/* Hover → tamnije zeleno (konzistentno sa ostalim dugmadima) */
 .write-tags-dirty:hover {
     background-color: alpha(@success_color, 0.22);
+}
+
+/* Write Tags row u boxed-list — nasledi boju naslova */
+row.write-tags-dirty > box > label:first-child {
+    color: @success_color;
+    font-weight: bold;
+}
+
+/* Dim levog sidebara dok je edit/lookup panel otvoren (overlay scrim osećaj) */
+.dimmed {
+    opacity: 0.45;
+    transition: opacity 200ms ease;
+}
+
+/* Sidebar tab switcher (kopirano iz gsubtitler dizajna) */
+.tabs-background {
+    background: @card_bg_color;
+    border-radius: 8px;
+    padding: 8px;
+}
+
+#sidebar_view_switcher button {
+    padding: 6px 16px;
 }
 
 /* Diskretno "Close" dugme u editor headeru (crveni tekst, flat) */

@@ -62,7 +62,7 @@ impl FlacsmithWindow {
             }
         ));
 
-        // Write Tags button clicked
+        // Write Tags button clicked (headerbar + sidebar kopija)
         imp.write_tags_button.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -70,22 +70,36 @@ impl FlacsmithWindow {
                 window.write_tags_to_originals();
             }
         ));
-
-        // Tag Edit button — otvori/zatvori tag editor panel
-        imp.tag_edit_button.connect_clicked(glib::clone!(
+        imp.write_tags_row_sidebar.connect_activated(glib::clone!(
             #[weak(rename_to = window)]
             self,
             move |_| {
+                window.write_tags_to_originals();
+            }
+        ));
+
+        // Tag Tools — connect_row_activated na listbox (isti pattern kao Conversion Profile)
+        imp.tag_edit_list.connect_row_activated(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_, _| {
                 window.toggle_panel("tag-edit");
             }
         ));
 
-        // File Edit button — otvori/zatvori file rename panel
-        imp.file_edit_button.connect_clicked(glib::clone!(
+        imp.file_edit_list.connect_row_activated(glib::clone!(
             #[weak(rename_to = window)]
             self,
-            move |_| {
+            move |_, _| {
                 window.toggle_panel("file-edit");
+            }
+        ));
+
+        imp.lookup_list.connect_row_activated(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_, _| {
+                window.toggle_panel("lookup");
             }
         ));
 
@@ -321,7 +335,8 @@ impl FlacsmithWindow {
 
         imp.content_stack.set_visible_child_name("files");
         imp.write_tags_button.set_sensitive(true);
-        imp.tag_edit_button.set_sensitive(true);
+        imp.tag_edit_row.set_sensitive(true);
+        imp.lookup_row.set_sensitive(true);
 
         // Kod CUE albuma numere su virtuelne — na disku je jedan fizički fajl. Nema
         // šta da se preimenuje per-track, pa onemogući File Edit (Tag Edit ostaje).
@@ -330,8 +345,8 @@ impl FlacsmithWindow {
             .borrow()
             .iter()
             .any(|f| f.cue_track.is_some());
-        imp.file_edit_button.set_sensitive(!is_cue);
-        imp.file_edit_button.set_tooltip_text(Some(if is_cue {
+        imp.file_edit_row.set_sensitive(!is_cue);
+        imp.file_edit_row.set_tooltip_text(Some(if is_cue {
             "File rename unavailable for CUE albums (single physical file)"
         } else {
             "Rename files by tag pattern"
@@ -388,8 +403,10 @@ impl FlacsmithWindow {
         imp.remove_files_button.set_sensitive(false);
         imp.convert_button.set_sensitive(false);
         imp.write_tags_button.set_sensitive(false);
-        imp.file_edit_button.set_sensitive(false);
-        imp.tag_edit_button.set_sensitive(false);
+        imp.write_tags_row_sidebar.set_sensitive(false);
+        imp.file_edit_row.set_sensitive(false);
+        imp.tag_edit_row.set_sensitive(false);
+        imp.lookup_row.set_sensitive(false);
 
         // Reset conversion info
         self.update_conversion_info();
@@ -597,6 +614,10 @@ impl FlacsmithWindow {
             imp.remove_files_button.set_sensitive(false);
             imp.convert_button.set_sensitive(false);
             imp.write_tags_button.set_sensitive(false);
+            imp.write_tags_row_sidebar.set_sensitive(false);
+            imp.tag_edit_row.set_sensitive(false);
+            imp.file_edit_row.set_sensitive(false);
+            imp.lookup_row.set_sensitive(false);
         } else {
             self.update_button_states();
         }
@@ -701,14 +722,23 @@ impl FlacsmithWindow {
     }
 
     /// Zeleno + aktivno kad ima šta da se upiše u original; inače sivo i isključeno.
+    /// Sinhronizuje obe Write Tags kopije (headerbar + sidebar).
     fn update_write_tags_state(&self) {
-        let btn = &self.imp().write_tags_button;
+        let imp = self.imp();
         let dirty = self.has_unsaved_tag_changes();
+        let btn = imp.write_tags_button.get();
         btn.set_sensitive(dirty);
         if dirty {
             btn.add_css_class("write-tags-dirty");
         } else {
             btn.remove_css_class("write-tags-dirty");
+        }
+        let row = imp.write_tags_row_sidebar.get();
+        row.set_sensitive(dirty);
+        if dirty {
+            row.add_css_class("write-tags-dirty");
+        } else {
+            row.remove_css_class("write-tags-dirty");
         }
     }
 
@@ -732,6 +762,7 @@ impl FlacsmithWindow {
 
         let wrote_cover = cover.is_some();
         imp.write_tags_button.set_sensitive(false);
+        imp.write_tags_row_sidebar.set_sensitive(false);
         let toast = adw::Toast::new("Writing tags…");
         toast.set_timeout(2);
         imp.toast_overlay.add_toast(toast);
@@ -760,6 +791,7 @@ impl FlacsmithWindow {
                         Some(r) => {
                             let imp = window.imp();
                             imp.write_tags_button.set_sensitive(true);
+                            imp.write_tags_row_sidebar.set_sensitive(true);
                             let msg = match r {
                                 Ok(n) => {
                                     // Originali sad sadrže staged tagove+cover → osveži baseline
@@ -1426,9 +1458,74 @@ impl FlacsmithWindow {
 
         panel_stack.add_named(&file_toolbar, Some("file-edit"));
 
+        // ── LOOKUP stranica ───────────────────────────────────────────────────
+        let lookup_toolbar = adw::ToolbarView::new();
+        let lookup_header = adw::HeaderBar::new();
+        lookup_header.set_show_end_title_buttons(false);
+        lookup_header.set_show_start_title_buttons(false);
+        lookup_header.set_title_widget(Some(&adw::WindowTitle::new("Lookup", "")));
+        let lookup_close_btn = gtk::Button::with_label("Close");
+        lookup_close_btn.add_css_class("flat");
+        lookup_close_btn.add_css_class("close-edit-btn");
+        lookup_close_btn.set_tooltip_text(Some("Close lookup"));
+        lookup_header.pack_end(&lookup_close_btn);
+        lookup_toolbar.add_top_bar(&lookup_header);
+
+        let lookup_body = gtk::Box::new(gtk::Orientation::Vertical, 18);
+        lookup_body.set_margin_top(18);
+        lookup_body.set_margin_bottom(18);
+        lookup_body.set_margin_start(18);
+        lookup_body.set_margin_end(18);
+
+        // "Fill from filenames" sekcija.
+        let lookup_group = adw::PreferencesGroup::new();
+        lookup_group.set_title("Fill from Filenames");
+        lookup_group.set_description(Some(
+            "Reads track number, artist and title from the filename. \
+             Only empty tags are filled — existing tags are kept.",
+        ));
+
+        // Switch: popuni samo prazna polja (default on).
+        let only_empty_switch = adw::SwitchRow::new();
+        only_empty_switch.set_title("Only fill empty tags");
+        only_empty_switch.set_active(true);
+        lookup_group.add(&only_empty_switch);
+
+        // Preview lista — prikazuje šta bi se popunilo za svaki fajl.
+        let lookup_preview_heading = gtk::Label::new(Some("Preview"));
+        lookup_preview_heading.set_halign(gtk::Align::Start);
+        lookup_preview_heading.add_css_class("heading");
+
+        let lookup_preview_list = gtk::ListBox::new();
+        lookup_preview_list.set_selection_mode(gtk::SelectionMode::None);
+        lookup_preview_list.set_show_separators(false);
+        lookup_preview_list.add_css_class("background");
+
+        let lookup_preview_scroll = gtk::ScrolledWindow::new();
+        lookup_preview_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
+        lookup_preview_scroll.set_vexpand(true);
+        lookup_preview_scroll.set_child(Some(&lookup_preview_list));
+
+        lookup_body.append(&lookup_group);
+        lookup_body.append(&lookup_preview_heading);
+        lookup_body.append(&lookup_preview_scroll);
+        lookup_toolbar.set_content(Some(&lookup_body));
+
+        let lookup_bottom = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        lookup_bottom.set_margin_top(12);
+        lookup_bottom.set_margin_bottom(12);
+        lookup_bottom.set_margin_start(12);
+        lookup_bottom.set_margin_end(12);
+        let apply_lookup_btn = gtk::Button::with_label("Apply to Tags");
+        apply_lookup_btn.add_css_class("suggested-action");
+        lookup_bottom.append(&apply_lookup_btn);
+        lookup_toolbar.add_bottom_bar(&lookup_bottom);
+
+        panel_stack.add_named(&lookup_toolbar, Some("lookup"));
+
         overlay.set_sidebar(Some(&panel_stack));
 
-        // Klik na levi sidebar zatvara panel.
+        // Klik na levi sidebar zatvara panel + dim levog sidebara dok je panel otvoren.
         if let Some(split) = self.content().and_downcast::<adw::NavigationSplitView>() {
             if let Some(sidebar_page) = split.sidebar() {
                 let click = gtk::GestureClick::new();
@@ -1443,6 +1540,22 @@ impl FlacsmithWindow {
                     }
                 ));
                 sidebar_page.add_controller(click);
+
+                // Dim levog sidebara kad se panel otvori (standardni overlay scrim osećaj).
+                overlay.connect_show_sidebar_notify(glib::clone!(
+                    #[weak]
+                    sidebar_page,
+                    #[weak(rename_to = window)]
+                    self,
+                    move |ov| {
+                        if ov.shows_sidebar() {
+                            sidebar_page.add_css_class("dimmed");
+                        } else {
+                            sidebar_page.remove_css_class("dimmed");
+                            window.deselect_tool_rows();
+                        }
+                    }
+                ));
             }
         }
 
@@ -1462,6 +1575,11 @@ impl FlacsmithWindow {
         imp.file_editor.replace(Some(imp::FileEditPanel {
             pattern_combo: pattern_combo.clone(),
             preview_list: preview_list.clone(),
+        }));
+
+        imp.lookup_panel.replace(Some(imp::LookupPanel {
+            preview_list: lookup_preview_list.clone(),
+            only_empty_switch: only_empty_switch.clone(),
         }));
 
         imp.panel_stack.replace(Some(panel_stack));
@@ -1549,9 +1667,38 @@ impl FlacsmithWindow {
                 window.reset_names();
             }
         ));
+        lookup_close_btn.connect_clicked(glib::clone!(
+            #[weak]
+            overlay,
+            move |_| {
+                overlay.set_show_sidebar(false);
+            }
+        ));
+        apply_lookup_btn.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.apply_lookup_from_filenames();
+            }
+        ));
+        only_empty_switch.connect_active_notify(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.update_lookup_preview();
+            }
+        ));
     }
 
     /// Otvori panel na zadatoj stranici, ili zatvori ako je već otvorena.
+    /// Skida selekciju sa sva tri tool listboxa (poziva se pri zatvaranju panela).
+    fn deselect_tool_rows(&self) {
+        let imp = self.imp();
+        imp.tag_edit_list.unselect_all();
+        imp.file_edit_list.unselect_all();
+        imp.lookup_list.unselect_all();
+    }
+
     fn toggle_panel(&self, page: &str) {
         let imp = self.imp();
         let editor = match imp.editor.borrow().clone() {
@@ -1571,9 +1718,20 @@ impl FlacsmithWindow {
                 .as_deref()
                 == Some(page);
 
+        // Uvek: unselect_all na sve, pa re-select ako otvaramo (isti pattern kao select_profile).
+        self.deselect_tool_rows();
+
         if already_showing {
             editor.split.set_show_sidebar(false);
             return;
+        }
+
+        // Eksplicitno selektuj odgovarajući red.
+        match page {
+            "tag-edit" => { imp.tag_edit_list.select_row(imp.tag_edit_list.row_at_index(0).as_ref()); }
+            "file-edit" => { imp.file_edit_list.select_row(imp.file_edit_list.row_at_index(0).as_ref()); }
+            "lookup" => { imp.lookup_list.select_row(imp.lookup_list.row_at_index(0).as_ref()); }
+            _ => {}
         }
 
         if let Some(stack) = imp.panel_stack.borrow().clone() {
@@ -1582,8 +1740,10 @@ impl FlacsmithWindow {
 
         if page == "tag-edit" {
             self.populate_editor(&editor);
-        } else {
+        } else if page == "file-edit" {
             self.update_rename_preview();
+        } else if page == "lookup" {
+            self.update_lookup_preview();
         }
 
         editor.split.set_show_sidebar(true);
@@ -2090,6 +2250,140 @@ impl FlacsmithWindow {
         }
     }
 
+    /// Osvježi preview listu u Lookup panelu — prikazuje šta bi parse_filename_tags izvukao.
+    fn update_lookup_preview(&self) {
+        let imp = self.imp();
+        let lp = match imp.lookup_panel.borrow().clone() {
+            Some(lp) => lp,
+            None => return,
+        };
+        let only_empty = lp.only_empty_switch.is_active();
+
+        while let Some(child) = lp.preview_list.first_child() {
+            lp.preview_list.remove(&child);
+        }
+
+        let files = imp.audio_files.borrow();
+        for file in files.iter() {
+            let stem = file
+                .path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            let parsed = parse_filename_tags(stem);
+
+            // Prikaži samo fajlove gdje nešto možemo popuniti.
+            let will_fill_track = parsed.track_number.is_some()
+                && (!only_empty || file.track_number.is_none());
+            let will_fill_artist = parsed.artist.is_some()
+                && (!only_empty || file.artist.as_ref().map(|s| s.is_empty()).unwrap_or(true));
+            let will_fill_title = parsed.title.is_some()
+                && (!only_empty || file.title.as_ref().map(|s| s.is_empty()).unwrap_or(true));
+            let will_fill_disc = parsed.disc_number.is_some()
+                && (!only_empty || file.disc_number.is_none());
+
+            let mut parts: Vec<String> = Vec::new();
+            if will_fill_disc {
+                parts.push(format!("disc {}", parsed.disc_number.unwrap()));
+            }
+            if will_fill_track {
+                parts.push(format!("track {}", parsed.track_number.unwrap()));
+            }
+            if will_fill_artist {
+                parts.push(format!("artist: {}", parsed.artist.as_deref().unwrap_or("")));
+            }
+            if will_fill_title {
+                parts.push(format!("title: {}", parsed.title.as_deref().unwrap_or("")));
+            }
+
+            let text = if parts.is_empty() {
+                format!("{} — no changes", file.filename)
+            } else {
+                format!("{}\n  → {}", file.filename, parts.join(", "))
+            };
+
+            let label = gtk::Label::new(Some(&text));
+            label.set_halign(gtk::Align::Start);
+            label.set_xalign(0.0);
+            label.set_wrap(true);
+            label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            label.set_margin_top(8);
+            label.set_margin_bottom(8);
+            label.set_margin_start(12);
+            label.set_margin_end(12);
+
+            let row = gtk::ListBoxRow::new();
+            row.set_selectable(false);
+            row.set_activatable(false);
+            row.set_child(Some(&label));
+            lp.preview_list.append(&row);
+        }
+    }
+
+    /// Primjeni tagove parsirane iz imena fajlova na sve učitane fajlove.
+    fn apply_lookup_from_filenames(&self) {
+        let imp = self.imp();
+        let lp = match imp.lookup_panel.borrow().clone() {
+            Some(lp) => lp,
+            None => return,
+        };
+        let only_empty = lp.only_empty_switch.is_active();
+
+        let mut changed = 0u32;
+        let mut files = imp.audio_files.borrow_mut();
+        for file in files.iter_mut() {
+            let stem = file
+                .path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            let parsed = parse_filename_tags(stem);
+            let mut any = false;
+
+            if let Some(v) = parsed.disc_number {
+                if !only_empty || file.disc_number.is_none() {
+                    file.disc_number = Some(v);
+                    any = true;
+                }
+            }
+            if let Some(v) = parsed.track_number {
+                if !only_empty || file.track_number.is_none() {
+                    file.track_number = Some(v);
+                    any = true;
+                }
+            }
+            if let Some(v) = parsed.artist.clone() {
+                if !only_empty || file.artist.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
+                    file.artist = Some(v);
+                    any = true;
+                }
+            }
+            if let Some(v) = parsed.title.clone() {
+                if !only_empty || file.title.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
+                    file.title = Some(v);
+                    any = true;
+                }
+            }
+            if any {
+                changed += 1;
+            }
+        }
+        drop(files);
+
+        // Zatvori panel, prikaži toast.
+        if let Some(e) = imp.editor.borrow().clone() {
+            e.split.set_show_sidebar(false);
+        }
+        let msg = format!("Filled tags for {} file(s) from filenames", changed);
+        let toast = adw::Toast::new(&msg);
+        toast.set_timeout(3);
+        imp.toast_overlay.add_toast(toast);
+
+        // Osveži header i stanje Write Tags.
+        self.update_album_header();
+        self.update_write_tags_state();
+    }
+
     /// Vrati fajlove na originalna imena (snapshot iz `original_names`).
     fn reset_names(&self) {
         let imp = self.imp();
@@ -2250,8 +2544,10 @@ impl FlacsmithWindow {
         if imp.audio_files.borrow().is_empty() {
             imp.content_stack.set_visible_child_name("empty");
             imp.write_tags_button.set_sensitive(false);
-            imp.file_edit_button.set_sensitive(false);
-            imp.tag_edit_button.set_sensitive(false);
+            imp.write_tags_row_sidebar.set_sensitive(false);
+            imp.file_edit_row.set_sensitive(false);
+            imp.tag_edit_row.set_sensitive(false);
+            imp.lookup_row.set_sensitive(false);
         }
     }
 
@@ -2589,6 +2885,111 @@ fn is_image_file(path: &std::path::Path) -> bool {
             .as_deref(),
         Some("jpg") | Some("jpeg") | Some("png") | Some("webp") | Some("bmp") | Some("gif")
     )
+}
+
+/// Parsed tag data extracted from a filename stem.
+#[derive(Debug, Default, Clone)]
+struct FilenameTagResult {
+    disc_number: Option<u32>,
+    track_number: Option<u32>,
+    artist: Option<String>,
+    title: Option<String>,
+}
+
+/// Pokušava da parsira disc, track, artist i title iz stem-a fajla.
+/// Testira obrasce od najspecifičnijeg ka najopštijem.
+fn parse_filename_tags(stem: &str) -> FilenameTagResult {
+    let s = stem.trim();
+
+    // Pomoćna: pokušaj parse u32 od stringa koji može imati vodeće nule.
+    fn to_u32(s: &str) -> Option<u32> {
+        s.trim().parse().ok()
+    }
+
+    // d.n. a - t  →  "1.01. Artist - Title"
+    if let Some(rest) = try_disc_track_dot(s) {
+        if let Some((disc, track, remainder)) = rest {
+            if let Some((artist, title)) = split_artist_title(remainder) {
+                return FilenameTagResult { disc_number: Some(disc), track_number: Some(track), artist: Some(artist), title: Some(title) };
+            }
+            // d.n. t  →  "1.01. Title"
+            return FilenameTagResult { disc_number: Some(disc), track_number: Some(track), title: Some(remainder.to_string()), ..Default::default() };
+        }
+    }
+
+    // d-n - a - t  →  "1-01 - Artist - Title"
+    if let Some((disc, track, remainder)) = try_disc_track_dash(s) {
+        if let Some((artist, title)) = split_artist_title(remainder) {
+            return FilenameTagResult { disc_number: Some(disc), track_number: Some(track), artist: Some(artist), title: Some(title) };
+        }
+        // d-n - t
+        return FilenameTagResult { disc_number: Some(disc), track_number: Some(track), title: Some(remainder.to_string()), ..Default::default() };
+    }
+
+    // n - a - t  →  "01 - Artist - Title"
+    // n. a - t   →  "01. Artist - Title"
+    if let Some((track_str, remainder)) = try_track_prefix(s) {
+        if let Some(track) = to_u32(track_str) {
+            if let Some((artist, title)) = split_artist_title(remainder) {
+                return FilenameTagResult { track_number: Some(track), artist: Some(artist), title: Some(title), ..Default::default() };
+            }
+            // n - t / n. t
+            return FilenameTagResult { track_number: Some(track), title: Some(remainder.to_string()), ..Default::default() };
+        }
+    }
+
+    // Samo naslov
+    FilenameTagResult { title: Some(s.to_string()), ..Default::default() }
+}
+
+/// `1.01. remainder` → Some((1, 1, "remainder"))
+fn try_disc_track_dot(s: &str) -> Option<Option<(u32, u32, &str)>> {
+    // Format: D.NN. remainder  (D = 1-2 cifre, NN = 1-3 cifre, tačka, razmak)
+    let mut iter = s.splitn(2, '.');
+    let disc_str = iter.next()?.trim();
+    let rest = iter.next()?;
+    let disc: u32 = disc_str.parse().ok()?;
+
+    let mut iter2 = rest.splitn(2, '.');
+    let track_str = iter2.next()?.trim();
+    let remainder = iter2.next()?.trim();
+    let track: u32 = track_str.parse().ok()?;
+
+    Some(Some((disc, track, remainder)))
+}
+
+/// `1-01 - remainder` → Some((1, 1, "remainder"))
+fn try_disc_track_dash(s: &str) -> Option<(u32, u32, &str)> {
+    // Format: D-NN - remainder
+    let (left, remainder) = s.split_once(" - ")?;
+    let (disc_str, track_str) = left.split_once('-')?;
+    let disc: u32 = disc_str.trim().parse().ok()?;
+    let track: u32 = track_str.trim().parse().ok()?;
+    Some((disc, track, remainder.trim()))
+}
+
+/// `01 - remainder` ili `01. remainder` → Some(("01", "remainder"))
+fn try_track_prefix(s: &str) -> Option<(&str, &str)> {
+    // Format: NN - rest  ili  NN. rest
+    if let Some((left, right)) = s.split_once(" - ") {
+        let left = left.trim();
+        if left.chars().all(|c| c.is_ascii_digit()) && !left.is_empty() {
+            return Some((left, right.trim()));
+        }
+    }
+    if let Some((left, right)) = s.split_once(". ") {
+        let left = left.trim();
+        if left.chars().all(|c| c.is_ascii_digit()) && !left.is_empty() {
+            return Some((left, right.trim()));
+        }
+    }
+    None
+}
+
+/// `"Artist - Title"` → Some(("Artist", "Title")), None ako nema " - ".
+fn split_artist_title(s: &str) -> Option<(String, String)> {
+    let (artist, title) = s.split_once(" - ")?;
+    Some((artist.trim().to_string(), title.trim().to_string()))
 }
 
 /// Primijeni rename pattern na jedan fajl i vrati novi stem (bez ekstenzije).

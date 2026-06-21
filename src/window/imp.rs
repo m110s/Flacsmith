@@ -8,6 +8,14 @@ use libadwaita as adw;
 use libadwaita::subclass::prelude::*;
 use std::cell::RefCell;
 
+/// Widgeti Lookup panela (popunjavanje tagova iz imena fajlova ili online baze).
+#[derive(Debug, Clone)]
+pub struct LookupPanel {
+    /// Lista preview redova: šta bi bilo popunjeno za svaki fajl.
+    pub preview_list: gtk::ListBox,
+    pub only_empty_switch: adw::SwitchRow,
+}
+
 /// Widgeti File Edit panela (preименовање fajlova po tag patternu).
 #[derive(Debug, Clone)]
 pub struct FileEditPanel {
@@ -75,10 +83,22 @@ pub struct FlacsmithWindow {
     pub write_tags_button: TemplateChild<gtk::Button>,
 
     #[template_child]
-    pub file_edit_button: TemplateChild<gtk::Button>,
+    pub write_tags_row_sidebar: TemplateChild<adw::ActionRow>,
 
     #[template_child]
-    pub tag_edit_button: TemplateChild<gtk::Button>,
+    pub tag_edit_list: TemplateChild<gtk::ListBox>,
+    #[template_child]
+    pub tag_edit_row: TemplateChild<adw::ActionRow>,
+
+    #[template_child]
+    pub file_edit_list: TemplateChild<gtk::ListBox>,
+    #[template_child]
+    pub file_edit_row: TemplateChild<adw::ActionRow>,
+
+    #[template_child]
+    pub lookup_list: TemplateChild<gtk::ListBox>,
+    #[template_child]
+    pub lookup_row: TemplateChild<adw::ActionRow>,
 
     #[template_child]
     pub progress_box: TemplateChild<gtk::Box>,
@@ -115,10 +135,11 @@ pub struct FlacsmithWindow {
     /// Izvorni FLAC čiji embedovan cover koristimo (kad korisnik nije izabrao fajl).
     pub cover_embedded_src: RefCell<Option<std::path::PathBuf>>,
 
-    /// Slide-in panel koji sadrži i Tag Edit i File Edit stranicu.
+    /// Slide-in panel koji sadrži Tag Edit, File Edit i Lookup stranicu.
     pub editor: RefCell<Option<EditorPanel>>,
     pub file_editor: RefCell<Option<FileEditPanel>>,
-    /// GtkStack unutar panela — prebacuje između "tag-edit" i "file-edit".
+    pub lookup_panel: RefCell<Option<LookupPanel>>,
+    /// GtkStack unutar panela — prebacuje između stranica.
     pub panel_stack: RefCell<Option<gtk::Stack>>,
     /// Per-track redovi u editoru.
     pub editor_track_rows: RefCell<Vec<TrackRow>>,
@@ -232,6 +253,7 @@ impl Default for FlacsmithWindow {
             progress_box: TemplateChild::default(),
             progress_bar: TemplateChild::default(),
             current_file_label: TemplateChild::default(),
+            write_tags_row_sidebar: TemplateChild::default(),
             audio_files: RefCell::new(Vec::new()),
             conversion_engine: RefCell::new(None),
             toast_overlay: TemplateChild::default(),
@@ -244,10 +266,15 @@ impl Default for FlacsmithWindow {
             cover_picture: TemplateChild::default(),
             cover_path: RefCell::new(None),
             cover_embedded_src: RefCell::new(None),
-            file_edit_button: TemplateChild::default(),
-            tag_edit_button: TemplateChild::default(),
+            tag_edit_list: TemplateChild::default(),
+            tag_edit_row: TemplateChild::default(),
+            file_edit_list: TemplateChild::default(),
+            file_edit_row: TemplateChild::default(),
+            lookup_list: TemplateChild::default(),
+            lookup_row: TemplateChild::default(),
             editor: RefCell::new(None),
             file_editor: RefCell::new(None),
+            lookup_panel: RefCell::new(None),
             panel_stack: RefCell::new(None),
             editor_track_rows: RefCell::new(Vec::new()),
             editor_grouped: std::cell::Cell::new(false),
