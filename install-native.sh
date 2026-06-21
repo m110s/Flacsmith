@@ -15,6 +15,9 @@ APP_NAME="flacsmith"
 APP_ID="org.flacsmith.Flacsmith"
 BINARY_NAME="flacsmith"
 
+# Putanja do same skripte (za pozivanje pomoćnih skripti pored nje).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 echo -e "${BLUE}🚀 Installing Flacsmith natively...${NC}"
 
 # Check for ffmpeg
@@ -117,6 +120,21 @@ else
     echo -e "${YELLOW}⚠️  No icon file found, skipping icon installation${NC}"
 fi
 
+# Ukloni zastarele kopije sa DRUGE sistemske lokacije koje bi zaklonile ovu.
+# (Ranije verzije su instalirale u /usr/local/share; XDG redosled stavlja
+#  /usr/local/share PRE /usr/share, pa stara kopija "pobedi" i Nautilus je čita.)
+if [ "$USER_INSTALL" = false ]; then
+    for stale in \
+        /usr/local/share/applications/$APP_ID.desktop \
+        /usr/local/share/icons/hicolor/scalable/apps/$APP_ID.svg \
+        /usr/local/share/metainfo/$APP_ID.metainfo.xml; do
+        if [ -e "$stale" ] && [ "$stale" != "$DESKTOP_DIR/$APP_ID.desktop" ]; then
+            echo -e "${YELLOW}🧹 Removing stale copy: $stale${NC}"
+            rm -f "$stale"
+        fi
+    done
+fi
+
 # Install desktop file
 echo -e "${BLUE}📋 Installing desktop entry...${NC}"
 if [ -f "$APP_ID.desktop" ]; then
@@ -173,6 +191,13 @@ else
     if command -v gtk-update-icon-cache &> /dev/null; then
         gtk-update-icon-cache -f "/usr/share/icons/hicolor" 2>/dev/null || true
     fi
+fi
+
+# Register "Open With" associations for folders + audio files (per-user mimeapps.list).
+# register-associations.sh sam detektuje pravog korisnika preko $SUDO_USER.
+echo -e "${BLUE}🔗 Registering Open With associations...${NC}"
+if [ -f "$SCRIPT_DIR/register-associations.sh" ]; then
+    bash "$SCRIPT_DIR/register-associations.sh" || true
 fi
 
 # Add to PATH if user install

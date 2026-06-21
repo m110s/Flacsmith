@@ -4,6 +4,8 @@ use gtk::{gio, glib};
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use libadwaita::subclass::prelude::*;
+use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::preferences::{apply_color_scheme, PreferencesWindow};
@@ -14,7 +16,10 @@ mod imp {
     use super::*;
 
     #[derive(Debug, Default)]
-    pub struct FlacsmithApplication {}
+    pub struct FlacsmithApplication {
+        /// Jedinstveni prozor — ponovo se koristi i pri "Open With" (open()).
+        pub window: RefCell<Option<FlacsmithWindow>>,
+    }
 
     #[glib::object_subclass]
     impl ObjectSubclass for FlacsmithApplication {
@@ -25,8 +30,13 @@ mod imp {
 
     impl ObjectImpl for FlacsmithApplication {}
 
-    impl ApplicationImpl for FlacsmithApplication {
-        fn activate(&self) {
+    impl FlacsmithApplication {
+        /// Vrati postojeći prozor ili ga napravi (CSS + color scheme jednom).
+        fn ensure_window(&self) -> FlacsmithWindow {
+            if let Some(win) = self.window.borrow().as_ref() {
+                return win.clone();
+            }
+
             let app = self.obj();
 
             // Load settings and apply color scheme
@@ -36,7 +46,6 @@ mod imp {
             // Load custom CSS
             let provider = gtk::CssProvider::new();
             provider.load_from_resource("/org/flacsmith/Flacsmith/style.css");
-
             gtk::style_context_add_provider_for_display(
                 &gtk::gdk::Display::default().expect("Could not connect to a display."),
                 &provider,
@@ -44,6 +53,23 @@ mod imp {
             );
 
             let window = FlacsmithWindow::new(app.upcast_ref::<adw::Application>());
+            self.window.replace(Some(window.clone()));
+            window
+        }
+    }
+
+    impl ApplicationImpl for FlacsmithApplication {
+        fn activate(&self) {
+            let window = self.ensure_window();
+            window.present();
+        }
+
+        fn open(&self, files: &[gio::File], _hint: &str) {
+            let window = self.ensure_window();
+            let paths: Vec<PathBuf> = files.iter().filter_map(|f| f.path()).collect();
+            if !paths.is_empty() {
+                window.open_paths(paths);
+            }
             window.present();
         }
 

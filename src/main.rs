@@ -22,7 +22,8 @@ fn main() -> gtk::glib::ExitCode {
     // Register resources
     gio::resources_register_include!("flacsmith.gresource").expect("Failed to register resources.");
 
-    // Create and run application
-    let app = FlacsmithApplication::new(APP_ID, &gio::ApplicationFlags::default());
+    // Create and run application. HANDLES_OPEN → primamo fajlove/foldere preko
+    // "Open With" (Nautilus desni klik) i komandne linije.
+    let app = FlacsmithApplication::new(APP_ID, &gio::ApplicationFlags::HANDLES_OPEN);
     app.run()
 }

@@ -1,11 +1,11 @@
 [Desktop Entry]
 Name=Flacsmith
 Comment=Audio converter for Hi-Res FLAC files
-Exec=flacsmith
+Exec=flacsmith %F
 Icon=org.flacsmith.Flacsmith
 Terminal=false
 Type=Application
 Categories=AudioVideo;Audio;AudioVideoEditing;
 Keywords=audio;flac;converter;music;hi-res;opus;mp3;
 StartupNotify=true
-MimeType=audio/flac;audio/x-flac;
+MimeType=inode/directory;audio/flac;audio/x-flac;audio/mpeg;audio/mp4;audio/x-m4a;audio/aac;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/x-opus+ogg;audio/x-wav;audio/x-aiff;audio/x-ape;audio/x-wavpack;

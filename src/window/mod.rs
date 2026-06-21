@@ -187,6 +187,22 @@ impl FlacsmithWindow {
         file_chooser.show();
     }
 
+    /// Učitaj fajlove/foldere prosleđene preko "Open With" ili komandne linije.
+    /// Folderi se rekurzivno skeniraju; ako je prozor već pun, pesme se dodaju.
+    pub fn open_paths(&self, paths: Vec<PathBuf>) {
+        let mut audio_files = Vec::new();
+        for path in paths {
+            if path.is_dir() {
+                self.add_files_from_directory(&path, &mut audio_files);
+            } else if is_supported_input(&path) {
+                audio_files.push(path);
+            }
+        }
+        if !audio_files.is_empty() {
+            self.add_files(audio_files);
+        }
+    }
+
     fn add_files_from_list(&self, files: &gio::ListModel) {
         let mut flac_files = Vec::new();
 

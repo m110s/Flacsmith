@@ -49,6 +49,12 @@ echo "🔄 Updating desktop database..."
 update-desktop-database ~/.local/share/applications/ 2>/dev/null || true
 gtk-update-icon-cache ~/.local/share/icons/hicolor/ 2>/dev/null || true
 
+# Register "Open With" associations for folders + audio files
+echo "🔗 Registering Open With associations..."
+if [ -f "$(dirname "$0")/register-associations.sh" ]; then
+    bash "$(dirname "$0")/register-associations.sh" || true
+fi
+
 # Set permissions
 echo "🔐 Setting permissions..."
 chmod +x ~/.local/bin/flacsmith
