@@ -95,11 +95,19 @@ impl FlacsmithWindow {
             }
         ));
 
-        imp.lookup_list.connect_row_activated(glib::clone!(
+        imp.tags_from_files_list.connect_row_activated(glib::clone!(
             #[weak(rename_to = window)]
             self,
             move |_, _| {
-                window.toggle_panel("lookup");
+                window.toggle_panel("tags-from-files");
+            }
+        ));
+
+        imp.online_lookup_list.connect_row_activated(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_, _| {
+                window.toggle_panel("online-lookup");
             }
         ));
 
@@ -336,20 +344,32 @@ impl FlacsmithWindow {
         imp.content_stack.set_visible_child_name("files");
         imp.write_tags_button.set_sensitive(true);
         imp.tag_edit_row.set_sensitive(true);
-        imp.lookup_row.set_sensitive(true);
 
-        // Kod CUE albuma numere su virtuelne — na disku je jedan fizički fajl. Nema
-        // šta da se preimenuje per-track, pa onemogući File Edit (Tag Edit ostaje).
+        // Kod CUE albuma numere su virtuelne — na disku je jedan fizički fajl.
+        // File Edit, Tags from Files i Online Lookup ne mogu da rade na CUE albumima.
         let is_cue = imp
             .audio_files
             .borrow()
             .iter()
             .any(|f| f.cue_track.is_some());
+        let cue_tooltip = "Unavailable for CUE albums (virtual tracks, single physical file)";
         imp.file_edit_row.set_sensitive(!is_cue);
         imp.file_edit_row.set_tooltip_text(Some(if is_cue {
-            "File rename unavailable for CUE albums (single physical file)"
+            cue_tooltip
         } else {
             "Rename files by tag pattern"
+        }));
+        imp.tags_from_files_row.set_sensitive(!is_cue);
+        imp.tags_from_files_row.set_tooltip_text(Some(if is_cue {
+            cue_tooltip
+        } else {
+            "Fill tags by parsing track filenames"
+        }));
+        imp.online_lookup_row.set_sensitive(!is_cue);
+        imp.online_lookup_row.set_tooltip_text(Some(if is_cue {
+            cue_tooltip
+        } else {
+            "Search MusicBrainz for album tags"
         }));
 
         // Snapshot originalnih imena za "Reset Names" — preskoči ako je ovo reload
@@ -406,7 +426,8 @@ impl FlacsmithWindow {
         imp.write_tags_row_sidebar.set_sensitive(false);
         imp.file_edit_row.set_sensitive(false);
         imp.tag_edit_row.set_sensitive(false);
-        imp.lookup_row.set_sensitive(false);
+        imp.tags_from_files_row.set_sensitive(false);
+        imp.online_lookup_row.set_sensitive(false);
 
         // Reset conversion info
         self.update_conversion_info();
@@ -617,7 +638,8 @@ impl FlacsmithWindow {
             imp.write_tags_row_sidebar.set_sensitive(false);
             imp.tag_edit_row.set_sensitive(false);
             imp.file_edit_row.set_sensitive(false);
-            imp.lookup_row.set_sensitive(false);
+            imp.tags_from_files_row.set_sensitive(false);
+        imp.online_lookup_row.set_sensitive(false);
         } else {
             self.update_button_states();
         }
@@ -1458,16 +1480,16 @@ impl FlacsmithWindow {
 
         panel_stack.add_named(&file_toolbar, Some("file-edit"));
 
-        // ── LOOKUP stranica ───────────────────────────────────────────────────
+        // ── TAGS FROM FILES stranica ──────────────────────────────────────────
         let lookup_toolbar = adw::ToolbarView::new();
         let lookup_header = adw::HeaderBar::new();
         lookup_header.set_show_end_title_buttons(false);
         lookup_header.set_show_start_title_buttons(false);
-        lookup_header.set_title_widget(Some(&adw::WindowTitle::new("Lookup", "")));
+        lookup_header.set_title_widget(Some(&adw::WindowTitle::new("Tags from Files", "")));
         let lookup_close_btn = gtk::Button::with_label("Close");
         lookup_close_btn.add_css_class("flat");
         lookup_close_btn.add_css_class("close-edit-btn");
-        lookup_close_btn.set_tooltip_text(Some("Close lookup"));
+        lookup_close_btn.set_tooltip_text(Some("Close panel"));
         lookup_header.pack_end(&lookup_close_btn);
         lookup_toolbar.add_top_bar(&lookup_header);
 
@@ -1521,7 +1543,135 @@ impl FlacsmithWindow {
         lookup_bottom.append(&apply_lookup_btn);
         lookup_toolbar.add_bottom_bar(&lookup_bottom);
 
-        panel_stack.add_named(&lookup_toolbar, Some("lookup"));
+        panel_stack.add_named(&lookup_toolbar, Some("tags-from-files"));
+
+        // ── ONLINE LOOKUP stranica (MusicBrainz) ──────────────────────────────
+        let online_toolbar = adw::ToolbarView::new();
+        let online_header = adw::HeaderBar::new();
+        online_header.set_show_end_title_buttons(false);
+        online_header.set_show_start_title_buttons(false);
+        online_header.set_title_widget(Some(&adw::WindowTitle::new("Online Lookup", "")));
+        let online_close_btn = gtk::Button::with_label("Close");
+        online_close_btn.add_css_class("flat");
+        online_close_btn.add_css_class("close-edit-btn");
+        online_header.pack_end(&online_close_btn);
+        online_toolbar.add_top_bar(&online_header);
+
+        let online_body = gtk::Box::new(gtk::Orientation::Vertical, 18);
+        online_body.set_margin_top(18);
+        online_body.set_margin_bottom(18);
+        online_body.set_margin_start(18);
+        online_body.set_margin_end(18);
+
+        // Pretraga: album + izvođač.
+        let mb_search_group = adw::PreferencesGroup::new();
+        mb_search_group.set_title("Search MusicBrainz");
+        mb_search_group.set_description(Some("Find this album in the open MusicBrainz database."));
+        let mb_album_row = adw::EntryRow::new();
+        mb_album_row.set_title("Album");
+        let mb_artist_row = adw::EntryRow::new();
+        mb_artist_row.set_title("Artist");
+        mb_search_group.add(&mb_album_row);
+        mb_search_group.add(&mb_artist_row);
+
+        // Gore: Reset Search (levo) + Search (desno) — isti format kao Reset/Apply.
+        let mb_search_bar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        mb_search_bar.set_homogeneous(true);
+        let mb_reset_search_btn = gtk::Button::with_label("Reset Search");
+        mb_reset_search_btn.add_css_class("destructive-action");
+        let mb_search_btn = gtk::Button::with_label("Search");
+        mb_search_btn.add_css_class("suggested-action");
+        mb_search_bar.append(&mb_reset_search_btn);
+        mb_search_bar.append(&mb_search_btn);
+
+        // Opcije primene.
+        let mb_opts_group = adw::PreferencesGroup::new();
+        let mb_settings = AppSettings::load();
+        let mb_only_empty = adw::SwitchRow::new();
+        mb_only_empty.set_title("Only fill empty tags");
+        mb_only_empty.set_active(mb_settings.mb_only_fill_empty);
+        let mb_titles = adw::SwitchRow::new();
+        mb_titles.set_title("Set track titles");
+        mb_titles.set_subtitle("Match titles by track number");
+        mb_titles.set_active(mb_settings.mb_set_track_titles);
+        mb_opts_group.add(&mb_only_empty);
+        mb_opts_group.add(&mb_titles);
+
+        // Zapamti poslednje stanje slidera (load→modify→save).
+        mb_only_empty.connect_active_notify(|sw| {
+            let mut s = AppSettings::load();
+            s.mb_only_fill_empty = sw.is_active();
+            let _ = s.save();
+        });
+        mb_titles.connect_active_notify(|sw| {
+            let mut s = AppSettings::load();
+            s.mb_set_track_titles = sw.is_active();
+            let _ = s.save();
+        });
+
+        let mb_status = gtk::Label::new(Some("Enter album and artist, then Search."));
+        mb_status.set_halign(gtk::Align::Start);
+        mb_status.set_xalign(0.0);
+        mb_status.set_wrap(true);
+        mb_status.add_css_class("dim-label");
+        mb_status.add_css_class("caption");
+
+        let mb_results_heading = gtk::Label::new(Some("Results"));
+        mb_results_heading.set_halign(gtk::Align::Start);
+        mb_results_heading.add_css_class("heading");
+
+        let mb_results_list = gtk::ListBox::new();
+        mb_results_list.set_selection_mode(gtk::SelectionMode::Single);
+        mb_results_list.set_valign(gtk::Align::Start);
+        mb_results_list.set_show_separators(true);
+        let mb_results_placeholder = gtk::Label::new(Some("Search results will appear here."));
+        mb_results_placeholder.add_css_class("dim-label");
+        mb_results_placeholder.set_margin_top(18);
+        mb_results_placeholder.set_margin_bottom(18);
+        mb_results_list.set_placeholder(Some(&mb_results_placeholder));
+
+        let mb_results_scroll = gtk::ScrolledWindow::new();
+        mb_results_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
+        mb_results_scroll.set_vexpand(true);
+        mb_results_scroll.set_child(Some(&mb_results_list));
+
+        // Isti widget/klase kao lista pesama na glavnom prozoru (uniformno).
+        let mb_results_frame = gtk::Frame::new(None);
+        mb_results_frame.set_vexpand(true);
+        mb_results_frame.add_css_class("card");
+        mb_results_frame.add_css_class("view");
+        mb_results_frame.set_child(Some(&mb_results_scroll));
+
+        online_body.append(&mb_search_group);
+        online_body.append(&mb_search_bar);
+        online_body.append(&mb_opts_group);
+        online_body.append(&mb_status);
+        online_body.append(&mb_results_heading);
+        online_body.append(&mb_results_frame);
+        online_toolbar.set_content(Some(&online_body));
+
+        let online_bottom = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        online_bottom.set_margin_top(12);
+        online_bottom.set_margin_bottom(12);
+        online_bottom.set_margin_start(12);
+        online_bottom.set_margin_end(12);
+        online_bottom.set_homogeneous(true);
+        let mb_reset_tags_btn = gtk::Button::with_label("Reset Tags");
+        mb_reset_tags_btn.add_css_class("destructive-action");
+        let mb_apply_btn = gtk::Button::with_label("Apply Tags");
+        mb_apply_btn.add_css_class("suggested-action");
+        mb_apply_btn.set_sensitive(false);
+        online_bottom.append(&mb_reset_tags_btn);
+        online_bottom.append(&mb_apply_btn);
+        online_toolbar.add_bottom_bar(&online_bottom);
+
+        online_close_btn.connect_clicked(glib::clone!(
+            #[weak]
+            overlay,
+            move |_| { overlay.set_show_sidebar(false); }
+        ));
+
+        panel_stack.add_named(&online_toolbar, Some("online-lookup"));
 
         overlay.set_sidebar(Some(&panel_stack));
 
@@ -1582,7 +1732,55 @@ impl FlacsmithWindow {
             only_empty_switch: only_empty_switch.clone(),
         }));
 
+        imp.online_panel.replace(Some(imp::OnlineLookupPanel {
+            album_row: mb_album_row.clone(),
+            artist_row: mb_artist_row.clone(),
+            search_btn: mb_search_btn.clone(),
+            results_list: mb_results_list.clone(),
+            status_label: mb_status.clone(),
+            only_empty_switch: mb_only_empty.clone(),
+            titles_switch: mb_titles.clone(),
+            apply_btn: mb_apply_btn.clone(),
+        }));
+
         imp.panel_stack.replace(Some(panel_stack));
+
+        // Online Lookup signali.
+        mb_search_btn.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| { window.mb_search(); }
+        ));
+        mb_reset_search_btn.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| { window.mb_prefill(); }
+        ));
+        mb_reset_tags_btn.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| { window.reset_editor_tags(); }
+        ));
+        mb_album_row.connect_entry_activated(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| { window.mb_search(); }
+        ));
+        mb_artist_row.connect_entry_activated(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| { window.mb_search(); }
+        ));
+        mb_results_list.connect_row_activated(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_, row| { window.mb_on_result_activated(row.index() as usize); }
+        ));
+        mb_apply_btn.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| { window.mb_apply(); }
+        ));
 
         // VA switch signali.
         if let Some(editor) = imp.editor.borrow().clone() {
@@ -1696,7 +1894,8 @@ impl FlacsmithWindow {
         let imp = self.imp();
         imp.tag_edit_list.unselect_all();
         imp.file_edit_list.unselect_all();
-        imp.lookup_list.unselect_all();
+        imp.tags_from_files_list.unselect_all();
+        imp.online_lookup_list.unselect_all();
     }
 
     fn toggle_panel(&self, page: &str) {
@@ -1730,7 +1929,8 @@ impl FlacsmithWindow {
         match page {
             "tag-edit" => { imp.tag_edit_list.select_row(imp.tag_edit_list.row_at_index(0).as_ref()); }
             "file-edit" => { imp.file_edit_list.select_row(imp.file_edit_list.row_at_index(0).as_ref()); }
-            "lookup" => { imp.lookup_list.select_row(imp.lookup_list.row_at_index(0).as_ref()); }
+            "tags-from-files" => { imp.tags_from_files_list.select_row(imp.tags_from_files_list.row_at_index(0).as_ref()); }
+            "online-lookup" => { imp.online_lookup_list.select_row(imp.online_lookup_list.row_at_index(0).as_ref()); }
             _ => {}
         }
 
@@ -1742,8 +1942,10 @@ impl FlacsmithWindow {
             self.populate_editor(&editor);
         } else if page == "file-edit" {
             self.update_rename_preview();
-        } else if page == "lookup" {
+        } else if page == "tags-from-files" {
             self.update_lookup_preview();
+        } else if page == "online-lookup" {
+            self.mb_prefill();
         }
 
         editor.split.set_show_sidebar(true);
@@ -2384,6 +2586,416 @@ impl FlacsmithWindow {
         self.update_write_tags_state();
     }
 
+    // ── MusicBrainz Online Lookup ─────────────────────────────────────────────
+
+    /// Popuni Album/Artist polja iz učitanog albuma i očisti prethodne rezultate.
+    fn mb_prefill(&self) {
+        let imp = self.imp();
+        let op = match imp.online_panel.borrow().clone() {
+            Some(p) => p,
+            None => return,
+        };
+        let (album, artist) = {
+            let files = imp.audio_files.borrow();
+            let first = files.first();
+            (
+                first.and_then(|f| f.album.clone()).unwrap_or_default(),
+                first
+                    .and_then(|f| f.album_artist.clone().or_else(|| f.artist.clone()))
+                    .unwrap_or_default(),
+            )
+        };
+        op.album_row.set_text(&album);
+        op.artist_row.set_text(&artist);
+
+        while let Some(c) = op.results_list.first_child() {
+            op.results_list.remove(&c);
+        }
+        imp.mb_results.borrow_mut().clear();
+        imp.mb_detail.replace(None);
+        op.apply_btn.set_sensitive(false);
+        op.status_label.set_text("Enter album and artist, then Search.");
+    }
+
+    /// Pokreni MusicBrainz pretragu u pozadinskom thread-u.
+    fn mb_search(&self) {
+        let imp = self.imp();
+        let op = match imp.online_panel.borrow().clone() {
+            Some(p) => p,
+            None => return,
+        };
+        let album = op.album_row.text().to_string();
+        let artist = op.artist_row.text().to_string();
+        if album.trim().is_empty() {
+            op.status_label.set_text("Enter an album title to search.");
+            return;
+        }
+
+        // Resetuj prethodno stanje.
+        while let Some(c) = op.results_list.first_child() {
+            op.results_list.remove(&c);
+        }
+        imp.mb_results.borrow_mut().clear();
+        imp.mb_detail.replace(None);
+        op.apply_btn.set_sensitive(false);
+        op.status_label.set_text("Searching MusicBrainz…");
+        op.search_btn.set_sensitive(false);
+
+        let result = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let result2 = result.clone();
+        std::thread::spawn(move || {
+            let r = crate::musicbrainz::search_releases(&album, &artist, 25);
+            *result2.lock().unwrap() = Some(r);
+        });
+
+        let win_weak = self.downgrade();
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            let done = result.lock().unwrap().take();
+            match done {
+                Some(r) => {
+                    if let Some(win) = win_weak.upgrade() {
+                        win.mb_on_search_done(r);
+                    }
+                    glib::ControlFlow::Break
+                }
+                None => glib::ControlFlow::Continue,
+            }
+        });
+    }
+
+    /// Obradi rezultat pretrage: popuni listu rezultata ili prikaži poruku.
+    fn mb_on_search_done(&self, result: Result<Vec<crate::musicbrainz::MbRelease>, String>) {
+        let imp = self.imp();
+        let op = match imp.online_panel.borrow().clone() {
+            Some(p) => p,
+            None => return,
+        };
+        op.search_btn.set_sensitive(true);
+        match result {
+            Err(e) => op.status_label.set_text(&e),
+            Ok(list) if list.is_empty() => {
+                op.status_label.set_text("No matching releases found.");
+            }
+            Ok(list) => {
+                op.status_label
+                    .set_text(&format!("{} result(s). Select one to load tracks.", list.len()));
+                for (i, r) in list.iter().enumerate() {
+                    let row = adw::ActionRow::new();
+                    row.set_title(&glib::markup_escape_text(&r.title));
+                    row.set_subtitle(&glib::markup_escape_text(&r.summary()));
+                    row.set_activatable(true);
+
+                    // Suffix: dugme za pregled svih tagova izdanja (popup).
+                    let preview_btn = gtk::Button::from_icon_name("view-reveal-symbolic");
+                    preview_btn.set_valign(gtk::Align::Center);
+                    preview_btn.add_css_class("flat");
+                    preview_btn.set_tooltip_text(Some("Preview all tags"));
+                    preview_btn.connect_clicked(glib::clone!(
+                        #[weak(rename_to = window)]
+                        self,
+                        move |_| { window.mb_show_preview(i); }
+                    ));
+                    row.add_suffix(&preview_btn);
+
+                    op.results_list.append(&row);
+                }
+                imp.mb_results.replace(list);
+            }
+        }
+    }
+
+    /// Korisnik izabrao izdanje → preuzmi detalje (numere) u pozadini.
+    fn mb_on_result_activated(&self, index: usize) {
+        let imp = self.imp();
+        let op = match imp.online_panel.borrow().clone() {
+            Some(p) => p,
+            None => return,
+        };
+        let mbid = match imp.mb_results.borrow().get(index) {
+            Some(r) => r.id.clone(),
+            None => return,
+        };
+        op.status_label.set_text("Loading tracks…");
+        op.apply_btn.set_sensitive(false);
+
+        let result = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let result2 = result.clone();
+        std::thread::spawn(move || {
+            *result2.lock().unwrap() = Some(crate::musicbrainz::fetch_release(&mbid));
+        });
+
+        let win_weak = self.downgrade();
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            let done = result.lock().unwrap().take();
+            match done {
+                Some(r) => {
+                    if let Some(win) = win_weak.upgrade() {
+                        win.mb_on_detail_done(r);
+                    }
+                    glib::ControlFlow::Break
+                }
+                None => glib::ControlFlow::Continue,
+            }
+        });
+    }
+
+    /// Obradi preuzeto izdanje: keširaj detalje i omogući Apply.
+    fn mb_on_detail_done(&self, result: Result<crate::musicbrainz::MbReleaseDetail, String>) {
+        let imp = self.imp();
+        let op = match imp.online_panel.borrow().clone() {
+            Some(p) => p,
+            None => return,
+        };
+        match result {
+            Err(e) => {
+                op.status_label.set_text(&e);
+                imp.mb_detail.replace(None);
+                op.apply_btn.set_sensitive(false);
+            }
+            Ok(detail) => {
+                let n = detail.tracks.len();
+                op.status_label.set_text(&format!(
+                    "Loaded “{}” — {} tracks. Apply to fill tags.",
+                    detail.release.title, n
+                ));
+                imp.mb_detail.replace(Some(detail));
+                op.apply_btn.set_sensitive(true);
+            }
+        }
+    }
+
+    /// Primeni keširano izdanje na učitane fajlove (album-level + naslovi po numeri).
+    fn mb_apply(&self) {
+        let imp = self.imp();
+        let op = match imp.online_panel.borrow().clone() {
+            Some(p) => p,
+            None => return,
+        };
+        let detail = match imp.mb_detail.borrow().clone() {
+            Some(d) => d,
+            None => return,
+        };
+        let only_empty = op.only_empty_switch.is_active();
+        let set_titles = op.titles_switch.is_active();
+
+        let album = detail.release.title.clone();
+        let album_artist = detail.release.artist.clone();
+        let year = detail.release.year();
+        let total = detail.release.track_count;
+
+        let is_empty = |o: &Option<String>| o.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true);
+
+        let mut changed = 0u32;
+        {
+            let mut files = imp.audio_files.borrow_mut();
+            for f in files.iter_mut() {
+                let mut any = false;
+
+                if !only_empty || is_empty(&f.album) {
+                    if f.album.as_deref() != Some(album.as_str()) {
+                        f.album = Some(album.clone());
+                        any = true;
+                    }
+                }
+                if !only_empty || is_empty(&f.album_artist) {
+                    if f.album_artist.as_deref() != Some(album_artist.as_str()) {
+                        f.album_artist = Some(album_artist.clone());
+                        any = true;
+                    }
+                }
+                if let Some(y) = &year {
+                    if !only_empty || is_empty(&f.year) {
+                        if f.year.as_deref() != Some(y.as_str()) {
+                            f.year = Some(y.clone());
+                            any = true;
+                        }
+                    }
+                }
+                if let Some(t) = total {
+                    if !only_empty || f.total_tracks.is_none() {
+                        if f.total_tracks != Some(t) {
+                            f.total_tracks = Some(t);
+                            any = true;
+                        }
+                    }
+                }
+
+                // Naslovi: poklopi po broju numere (+ disku ako je poznat).
+                if set_titles {
+                    if let Some(tn) = f.track_number {
+                        let mb = detail.tracks.iter().find(|t| {
+                            t.position == tn && f.disc_number.map(|d| d == t.disc).unwrap_or(true)
+                        });
+                        if let Some(mb) = mb {
+                            if (!only_empty || is_empty(&f.title)) && !mb.title.is_empty() {
+                                if f.title.as_deref() != Some(mb.title.as_str()) {
+                                    f.title = Some(mb.title.clone());
+                                    if let Some(ct) = f.cue_track.as_mut() {
+                                        ct.title = mb.title.clone();
+                                    }
+                                    any = true;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if any {
+                    changed += 1;
+                }
+            }
+        }
+
+        if let Some(e) = imp.editor.borrow().clone() {
+            e.split.set_show_sidebar(false);
+        }
+        let msg = format!("Filled tags for {} file(s) from MusicBrainz", changed);
+        let toast = adw::Toast::new(&msg);
+        toast.set_timeout(3);
+        imp.toast_overlay.add_toast(toast);
+
+        self.update_album_header();
+        self.update_write_tags_state();
+    }
+
+    /// Pregled svih tagova izabranog izdanja — preuzmi detalje i otvori popup.
+    fn mb_show_preview(&self, index: usize) {
+        let imp = self.imp();
+        let op = match imp.online_panel.borrow().clone() {
+            Some(p) => p,
+            None => return,
+        };
+        let mbid = match imp.mb_results.borrow().get(index) {
+            Some(r) => r.id.clone(),
+            None => return,
+        };
+        op.status_label.set_text("Loading tags for preview…");
+
+        let result = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let result2 = result.clone();
+        std::thread::spawn(move || {
+            *result2.lock().unwrap() = Some(crate::musicbrainz::fetch_release(&mbid));
+        });
+
+        let win_weak = self.downgrade();
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            let done = result.lock().unwrap().take();
+            match done {
+                Some(r) => {
+                    if let Some(win) = win_weak.upgrade() {
+                        win.mb_present_preview(r);
+                    }
+                    glib::ControlFlow::Break
+                }
+                None => glib::ControlFlow::Continue,
+            }
+        });
+    }
+
+    /// Otvori AdwDialog sa svim tagovima izdanja (read-only preview + Close).
+    fn mb_present_preview(&self, result: Result<crate::musicbrainz::MbReleaseDetail, String>) {
+        let imp = self.imp();
+        let op = imp.online_panel.borrow().clone();
+
+        let detail = match result {
+            Ok(d) => d,
+            Err(e) => {
+                if let Some(op) = &op {
+                    op.status_label.set_text(&e);
+                }
+                return;
+            }
+        };
+
+        // Vrati status na neutralno stanje.
+        if let Some(op) = &op {
+            op.status_label.set_text(&format!(
+                "{} result(s). Select one to load tracks.",
+                imp.mb_results.borrow().len()
+            ));
+        }
+
+        let dialog = adw::Dialog::new();
+        dialog.set_title(&detail.release.title);
+        dialog.set_content_width(480);
+        dialog.set_content_height(620);
+
+        let tv = adw::ToolbarView::new();
+        let header = adw::HeaderBar::new();
+        header.set_show_end_title_buttons(false);
+        header.set_title_widget(Some(&adw::WindowTitle::new(
+            &detail.release.title,
+            &detail.release.artist,
+        )));
+        let close = gtk::Button::with_label("Close");
+        close.add_css_class("flat");
+        header.pack_end(&close);
+        tv.add_top_bar(&header);
+
+        let page = adw::PreferencesPage::new();
+
+        let g1 = adw::PreferencesGroup::new();
+        g1.set_title("Release");
+        let add_row = |g: &adw::PreferencesGroup, title: &str, value: &str| {
+            if value.is_empty() {
+                return;
+            }
+            let r = adw::ActionRow::new();
+            r.set_title(title);
+            r.set_subtitle(&glib::markup_escape_text(value));
+            r.set_subtitle_selectable(true);
+            g.add(&r);
+        };
+        add_row(&g1, "Album", &detail.release.title);
+        add_row(&g1, "Artist", &detail.release.artist);
+        add_row(&g1, "Year", &detail.release.year().unwrap_or_default());
+        add_row(&g1, "Date", &detail.release.date.clone().unwrap_or_default());
+        add_row(&g1, "Country", &detail.release.country.clone().unwrap_or_default());
+        add_row(&g1, "Label", &detail.release.label.clone().unwrap_or_default());
+        add_row(
+            &g1,
+            "Tracks",
+            &detail
+                .release
+                .track_count
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
+        );
+        if detail.disc_count > 1 {
+            add_row(&g1, "Discs", &detail.disc_count.to_string());
+        }
+        page.add(&g1);
+
+        let g2 = adw::PreferencesGroup::new();
+        g2.set_title("Tracks");
+        for t in &detail.tracks {
+            let r = adw::ActionRow::new();
+            let num = if detail.disc_count > 1 {
+                format!("{}-{:02}", t.disc, t.position)
+            } else {
+                format!("{:02}", t.position)
+            };
+            r.set_title(&glib::markup_escape_text(&format!("{}. {}", num, t.title)));
+            if let Some(a) = &t.artist {
+                r.set_subtitle(&glib::markup_escape_text(a));
+            }
+            g2.add(&r);
+        }
+        page.add(&g2);
+
+        tv.set_content(Some(&page));
+        dialog.set_child(Some(&tv));
+
+        close.connect_clicked(glib::clone!(
+            #[weak]
+            dialog,
+            move |_| {
+                dialog.close();
+            }
+        ));
+        dialog.present(Some(self));
+    }
+
     /// Vrati fajlove na originalna imena (snapshot iz `original_names`).
     fn reset_names(&self) {
         let imp = self.imp();
@@ -2547,7 +3159,8 @@ impl FlacsmithWindow {
             imp.write_tags_row_sidebar.set_sensitive(false);
             imp.file_edit_row.set_sensitive(false);
             imp.tag_edit_row.set_sensitive(false);
-            imp.lookup_row.set_sensitive(false);
+            imp.tags_from_files_row.set_sensitive(false);
+        imp.online_lookup_row.set_sensitive(false);
         }
     }
 

@@ -16,6 +16,22 @@ pub struct LookupPanel {
     pub only_empty_switch: adw::SwitchRow,
 }
 
+/// Widgeti Online Lookup panela (MusicBrainz pretraga).
+#[derive(Debug, Clone)]
+pub struct OnlineLookupPanel {
+    pub album_row: adw::EntryRow,
+    pub artist_row: adw::EntryRow,
+    pub search_btn: gtk::Button,
+    /// Lista rezultata pretrage (izbor jednog izdanja).
+    pub results_list: gtk::ListBox,
+    /// Status/progres tekst (dim caption).
+    pub status_label: gtk::Label,
+    pub only_empty_switch: adw::SwitchRow,
+    /// Popuni i naslove numera (po poziciji).
+    pub titles_switch: adw::SwitchRow,
+    pub apply_btn: gtk::Button,
+}
+
 /// Widgeti File Edit panela (preименовање fajlova po tag patternu).
 #[derive(Debug, Clone)]
 pub struct FileEditPanel {
@@ -96,9 +112,14 @@ pub struct FlacsmithWindow {
     pub file_edit_row: TemplateChild<adw::ActionRow>,
 
     #[template_child]
-    pub lookup_list: TemplateChild<gtk::ListBox>,
+    pub tags_from_files_list: TemplateChild<gtk::ListBox>,
     #[template_child]
-    pub lookup_row: TemplateChild<adw::ActionRow>,
+    pub tags_from_files_row: TemplateChild<adw::ActionRow>,
+
+    #[template_child]
+    pub online_lookup_list: TemplateChild<gtk::ListBox>,
+    #[template_child]
+    pub online_lookup_row: TemplateChild<adw::ActionRow>,
 
     #[template_child]
     pub progress_box: TemplateChild<gtk::Box>,
@@ -139,6 +160,11 @@ pub struct FlacsmithWindow {
     pub editor: RefCell<Option<EditorPanel>>,
     pub file_editor: RefCell<Option<FileEditPanel>>,
     pub lookup_panel: RefCell<Option<LookupPanel>>,
+    pub online_panel: RefCell<Option<OnlineLookupPanel>>,
+    /// Keširani rezultati MusicBrainz pretrage (poravnati sa redovima u results_list).
+    pub mb_results: RefCell<Vec<crate::musicbrainz::MbRelease>>,
+    /// Detaljno izabrano izdanje (sa numerama), spremno za Apply.
+    pub mb_detail: RefCell<Option<crate::musicbrainz::MbReleaseDetail>>,
     /// GtkStack unutar panela — prebacuje između stranica.
     pub panel_stack: RefCell<Option<gtk::Stack>>,
     /// Per-track redovi u editoru.
@@ -270,11 +296,16 @@ impl Default for FlacsmithWindow {
             tag_edit_row: TemplateChild::default(),
             file_edit_list: TemplateChild::default(),
             file_edit_row: TemplateChild::default(),
-            lookup_list: TemplateChild::default(),
-            lookup_row: TemplateChild::default(),
+            tags_from_files_list: TemplateChild::default(),
+            tags_from_files_row: TemplateChild::default(),
+            online_lookup_list: TemplateChild::default(),
+            online_lookup_row: TemplateChild::default(),
             editor: RefCell::new(None),
             file_editor: RefCell::new(None),
             lookup_panel: RefCell::new(None),
+            online_panel: RefCell::new(None),
+            mb_results: RefCell::new(Vec::new()),
+            mb_detail: RefCell::new(None),
             panel_stack: RefCell::new(None),
             editor_track_rows: RefCell::new(Vec::new()),
             editor_grouped: std::cell::Cell::new(false),

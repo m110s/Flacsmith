@@ -101,6 +101,10 @@ fn default_window_width() -> i32 {
     870
 }
 
+fn default_true() -> bool {
+    true
+}
+
 fn default_window_height() -> i32 {
     900
 }
@@ -124,6 +128,12 @@ pub struct AppSettings {
     /// ID-jevi kategorija tagova koje se ČUVAJU i pri clean-u (vidi PRESERVABLE_TAGS).
     #[serde(default = "default_preserve_tags")]
     pub preserve_tag_categories: Vec<String>,
+    /// Online Lookup: popuni samo prazna polja (pamti poslednje stanje slidera).
+    #[serde(default = "default_true")]
+    pub mb_only_fill_empty: bool,
+    /// Online Lookup: popuni i naslove numera po broju (pamti poslednje stanje slidera).
+    #[serde(default = "default_true")]
+    pub mb_set_track_titles: bool,
 }
 
 impl Default for AppSettings {
@@ -138,6 +148,8 @@ impl Default for AppSettings {
             window_maximized: false,
             clean_foreign_tags: false,
             preserve_tag_categories: default_preserve_tags(),
+            mb_only_fill_empty: true,
+            mb_set_track_titles: true,
         }
     }
 }

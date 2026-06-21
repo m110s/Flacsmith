@@ -417,15 +417,32 @@
                                     </child>
 
                                     <child>
-                                      <object class="GtkListBox" id="lookup_list">
+                                      <object class="GtkListBox" id="tags_from_files_list">
                                         <property name="selection-mode">single</property>
                                         <style>
                                           <class name="boxed-list" />
                                         </style>
                                         <child>
-                                          <object class="AdwActionRow" id="lookup_row">
-                                            <property name="title">Lookup</property>
-                                            <property name="subtitle">Fill tags from filenames or online database</property>
+                                          <object class="AdwActionRow" id="tags_from_files_row">
+                                            <property name="title">Tags from Files</property>
+                                            <property name="subtitle">Fill tags by parsing track filenames</property>
+                                            <property name="activatable">true</property>
+                                            <property name="sensitive">false</property>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+
+                                    <child>
+                                      <object class="GtkListBox" id="online_lookup_list">
+                                        <property name="selection-mode">single</property>
+                                        <style>
+                                          <class name="boxed-list" />
+                                        </style>
+                                        <child>
+                                          <object class="AdwActionRow" id="online_lookup_row">
+                                            <property name="title">Online Lookup</property>
+                                            <property name="subtitle">Search MusicBrainz for album tags</property>
                                             <property name="activatable">true</property>
                                             <property name="sensitive">false</property>
                                           </object>
