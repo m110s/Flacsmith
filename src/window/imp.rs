@@ -11,6 +11,8 @@ use std::cell::RefCell;
 /// Widgeti Lookup panela (popunjavanje tagova iz imena fajlova ili online baze).
 #[derive(Debug, Clone)]
 pub struct LookupPanel {
+    /// Izbor obrasca imena fajla ("Auto-detect" ili eksplicitni pattern).
+    pub pattern_combo: adw::ComboRow,
     /// Lista preview redova: šta bi bilo popunjeno za svaki fajl.
     pub preview_list: gtk::ListBox,
     pub only_empty_switch: adw::SwitchRow,
@@ -98,8 +100,13 @@ pub struct FlacsmithWindow {
     #[template_child]
     pub write_tags_button: TemplateChild<gtk::Button>,
 
+    /// Kontekstualno dugme u donjoj traci (vidljivo na Tags tabu, swap sa convert).
     #[template_child]
-    pub write_tags_row_sidebar: TemplateChild<adw::ActionRow>,
+    pub write_tags_button_bottom: TemplateChild<gtk::Button>,
+
+    /// Tab stack levog sidebara (Conversion / Tags) — za swap donjeg dugmeta.
+    #[template_child]
+    pub sidebar_view_stack: TemplateChild<adw::ViewStack>,
 
     #[template_child]
     pub tag_edit_list: TemplateChild<gtk::ListBox>,
@@ -276,10 +283,11 @@ impl Default for FlacsmithWindow {
             remove_files_button: TemplateChild::default(),
             convert_button: TemplateChild::default(),
             write_tags_button: TemplateChild::default(),
+            write_tags_button_bottom: TemplateChild::default(),
+            sidebar_view_stack: TemplateChild::default(),
             progress_box: TemplateChild::default(),
             progress_bar: TemplateChild::default(),
             current_file_label: TemplateChild::default(),
-            write_tags_row_sidebar: TemplateChild::default(),
             audio_files: RefCell::new(Vec::new()),
             conversion_engine: RefCell::new(None),
             toast_overlay: TemplateChild::default(),

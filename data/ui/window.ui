@@ -342,34 +342,6 @@
                                     <property name="margin-start">12</property>
                                     <property name="margin-end">12</property>
 
-                                    <!-- Write Tags -->
-                                    <child>
-                                      <object class="GtkLabel">
-                                        <property name="label">Write Tags</property>
-                                        <property name="halign">start</property>
-                                        <style>
-                                          <class name="heading" />
-                                        </style>
-                                      </object>
-                                    </child>
-
-                                    <child>
-                                      <object class="GtkListBox">
-                                        <property name="selection-mode">none</property>
-                                        <style>
-                                          <class name="boxed-list" />
-                                        </style>
-                                        <child>
-                                          <object class="AdwActionRow" id="write_tags_row_sidebar">
-                                            <property name="title">Write Tags</property>
-                                            <property name="subtitle">Save tag changes and cover to originals</property>
-                                            <property name="activatable">true</property>
-                                            <property name="sensitive">false</property>
-                                          </object>
-                                        </child>
-                                      </object>
-                                    </child>
-
                                     <!-- Tag Tools -->
                                     <child>
                                       <object class="GtkLabel">
@@ -484,6 +456,7 @@
                             <property name="tooltip-text">Write tags and cover to the original files</property>
                             <style>
                               <class name="flat" />
+                              <class name="write-tags-base" />
                             </style>
                           </object>
                         </child>
@@ -868,13 +841,27 @@
                           </object>
                         </child>
 
-                        <!-- Convert Files Button (Right) -->
+                        <!-- Convert Files Button (Right) — vidljiv na Conversion tabu -->
                         <child>
                           <object class="GtkButton" id="convert_button">
                             <property name="label">Convert Files</property>
                             <property name="sensitive">false</property>
                             <style>
                               <class name="suggested-action" />
+                            </style>
+                          </object>
+                        </child>
+
+                        <!-- Write Tags Button (Right) — vidljiv na Tags tabu -->
+                        <child>
+                          <object class="GtkButton" id="write_tags_button_bottom">
+                            <property name="label">Write Tags</property>
+                            <property name="sensitive">false</property>
+                            <property name="visible">false</property>
+                            <property name="tooltip-text">Write tags and cover to the original files</property>
+                            <style>
+                              <class name="flat" />
+                              <class name="write-tags-base" />
                             </style>
                           </object>
                         </child>

@@ -85,10 +85,28 @@
     background-color: alpha(@success_color, 0.22);
 }
 
-/* Write Tags row u boxed-list — nasledi boju naslova */
-row.write-tags-dirty > box > label:first-child {
-    color: @success_color;
-    font-weight: bold;
+/* "Write Tags" dugmad (headerbar + donja traka) — uvek bleda zelena + blagi
+   zeleni okvir, da i u neaktivnom stanju ne budu prazno siva bez ivice. */
+.write-tags-base {
+    background-color: alpha(@success_color, 0.12);
+    border: 1px solid alpha(@success_color, 0.32);
+}
+
+.write-tags-base:disabled {
+    background-color: alpha(@success_color, 0.12);
+    border: 1px solid alpha(@success_color, 0.28);
+    opacity: 1;
+}
+
+/* Kad ima izmena — jača zelena, bez okvira (pozadina je dovoljna da oblikuje
+   dugme). Okvir ostaje samo u neaktivnom stanju gde je pozadina bleda. */
+.write-tags-base.write-tags-dirty {
+    background-color: alpha(@success_color, 0.2);
+    border-color: transparent;
+}
+
+.write-tags-base.write-tags-dirty:hover {
+    background-color: alpha(@success_color, 0.28);
 }
 
 /* Dim levog sidebara dok je edit/lookup panel otvoren (overlay scrim osećaj) */

@@ -70,13 +70,23 @@ impl FlacsmithWindow {
                 window.write_tags_to_originals();
             }
         ));
-        imp.write_tags_row_sidebar.connect_activated(glib::clone!(
+        imp.write_tags_button_bottom.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
             self,
             move |_| {
                 window.write_tags_to_originals();
             }
         ));
+
+        // Donje desno dugme prati aktivni tab: Conversion → Convert Files, Tags → Write Tags.
+        imp.sidebar_view_stack.connect_visible_child_name_notify(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.update_bottom_action_button();
+            }
+        ));
+        self.update_bottom_action_button();
 
         // Tag Tools — connect_row_activated na listbox (isti pattern kao Conversion Profile)
         imp.tag_edit_list.connect_row_activated(glib::clone!(
@@ -439,7 +449,7 @@ impl FlacsmithWindow {
         imp.remove_files_button.set_sensitive(false);
         imp.convert_button.set_sensitive(false);
         imp.write_tags_button.set_sensitive(false);
-        imp.write_tags_row_sidebar.set_sensitive(false);
+        imp.write_tags_button_bottom.set_sensitive(false);
         imp.file_edit_row.set_sensitive(false);
         imp.tag_edit_row.set_sensitive(false);
         imp.tags_from_files_row.set_sensitive(false);
@@ -651,7 +661,7 @@ impl FlacsmithWindow {
             imp.remove_files_button.set_sensitive(false);
             imp.convert_button.set_sensitive(false);
             imp.write_tags_button.set_sensitive(false);
-            imp.write_tags_row_sidebar.set_sensitive(false);
+            imp.write_tags_button_bottom.set_sensitive(false);
             imp.tag_edit_row.set_sensitive(false);
             imp.file_edit_row.set_sensitive(false);
             imp.tags_from_files_row.set_sensitive(false);
@@ -748,10 +758,19 @@ impl FlacsmithWindow {
                 return true;
             }
             // Per-track se piše samo za pojedinačne fajlove (CUE = jedan fajl).
+            // ARTIST poredimo preko effective_track_artist: za ne-VA album sa
+            // popunjenim Album Artist a praznim ARTIST, upis bi popunio ARTIST →
+            // to je nesnimljena izmena (player bi inače pokazivao "Unknown Artist").
+            let norm = |o: &Option<String>| {
+                o.as_ref()
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+            };
             if f.cue_track.is_none()
                 && (f.title != orig.title
                     || f.track_number != orig.track_number
-                    || f.artist != orig.artist)
+                    || norm(&effective_track_artist(f)) != norm(&orig.artist))
             {
                 return true;
             }
@@ -760,24 +779,34 @@ impl FlacsmithWindow {
     }
 
     /// Zeleno + aktivno kad ima šta da se upiše u original; inače sivo i isključeno.
-    /// Sinhronizuje obe Write Tags kopije (headerbar + sidebar).
+    /// Sinhronizuje obe Write Tags kopije (headerbar + donja traka).
     fn update_write_tags_state(&self) {
         let imp = self.imp();
         let dirty = self.has_unsaved_tag_changes();
-        let btn = imp.write_tags_button.get();
-        btn.set_sensitive(dirty);
-        if dirty {
-            btn.add_css_class("write-tags-dirty");
-        } else {
-            btn.remove_css_class("write-tags-dirty");
+        // Oba (headerbar + donje): flat dugme sa suptilnim zelenim tintom kad ima izmena.
+        for btn in [
+            imp.write_tags_button.get(),
+            imp.write_tags_button_bottom.get(),
+        ] {
+            btn.set_sensitive(dirty);
+            if dirty {
+                btn.add_css_class("write-tags-dirty");
+            } else {
+                btn.remove_css_class("write-tags-dirty");
+            }
         }
-        let row = imp.write_tags_row_sidebar.get();
-        row.set_sensitive(dirty);
-        if dirty {
-            row.add_css_class("write-tags-dirty");
-        } else {
-            row.remove_css_class("write-tags-dirty");
-        }
+    }
+
+    /// Donje desno dugme: Conversion tab → Convert Files, Tags tab → Write Tags.
+    fn update_bottom_action_button(&self) {
+        let imp = self.imp();
+        let on_tags = imp
+            .sidebar_view_stack
+            .visible_child_name()
+            .map(|n| n == "tags")
+            .unwrap_or(false);
+        imp.convert_button.set_visible(!on_tags);
+        imp.write_tags_button_bottom.set_visible(on_tags);
     }
 
     /// Upiše trenutne (Apply-ovane) tagove + cover u ORIGINALNE FLAC fajlove.
@@ -800,7 +829,7 @@ impl FlacsmithWindow {
 
         let wrote_cover = cover.is_some();
         imp.write_tags_button.set_sensitive(false);
-        imp.write_tags_row_sidebar.set_sensitive(false);
+        imp.write_tags_button_bottom.set_sensitive(false);
         let toast = adw::Toast::new("Writing tags…");
         toast.set_timeout(2);
         imp.toast_overlay.add_toast(toast);
@@ -829,17 +858,21 @@ impl FlacsmithWindow {
                         Some(r) => {
                             let imp = window.imp();
                             imp.write_tags_button.set_sensitive(true);
-                            imp.write_tags_row_sidebar.set_sensitive(true);
+                            imp.write_tags_button_bottom.set_sensitive(true);
                             let msg = match r {
                                 Ok(n) => {
                                     // Originali sad sadrže staged tagove+cover → osveži baseline
-                                    // (dugme prestaje da bude zeleno).
+                                    // (dugme prestaje da bude zeleno). ARTIST u snapshot mora biti
+                                    // EFFECTIVE vrednost (ono što je upisano: za ne-VA = album_artist),
+                                    // dok in-memory f.artist ostaje prazan da i dalje prati album_artist.
                                     {
                                         let files = imp.audio_files.borrow();
                                         let mut snap = imp.original_files.borrow_mut();
                                         snap.clear();
                                         for f in files.iter() {
-                                            snap.insert(f.id, f.clone());
+                                            let mut entry = f.clone();
+                                            entry.artist = effective_track_artist(f);
+                                            snap.insert(f.id, entry);
                                         }
                                     }
                                     if wrote_cover {
@@ -1519,9 +1552,28 @@ impl FlacsmithWindow {
         let lookup_group = adw::PreferencesGroup::new();
         lookup_group.set_title("Fill from Filenames");
         lookup_group.set_description(Some(
-            "Reads track number, artist and title from the filename. \
-             Only empty tags are filled — existing tags are kept.",
+            "%n = track number  •  %t = title  •  %a = artist  •  %d = disc.  \
+             Auto-detect tries common formats.",
         ));
+
+        // Izbor obrasca imena fajla.
+        let lookup_pattern_strings = gtk::StringList::new(&[
+            "Auto-detect",
+            "%n_%t",
+            "%n - %t",
+            "%n. %t",
+            "%n %t",
+            "%a - %t",
+            "%n - %a - %t",
+            "%n_%a_%t",
+            "%t",
+            "%d-%n - %t",
+            "%d.%n. %t",
+        ]);
+        let lookup_pattern_combo = adw::ComboRow::new();
+        lookup_pattern_combo.set_title("Filename pattern");
+        lookup_pattern_combo.set_model(Some(&lookup_pattern_strings));
+        lookup_group.add(&lookup_pattern_combo);
 
         // Switch: popuni samo prazna polja (default on).
         let only_empty_switch = adw::SwitchRow::new();
@@ -1744,6 +1796,7 @@ impl FlacsmithWindow {
         }));
 
         imp.lookup_panel.replace(Some(imp::LookupPanel {
+            pattern_combo: lookup_pattern_combo.clone(),
             preview_list: lookup_preview_list.clone(),
             only_empty_switch: only_empty_switch.clone(),
         }));
@@ -1896,6 +1949,13 @@ impl FlacsmithWindow {
             }
         ));
         only_empty_switch.connect_active_notify(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.update_lookup_preview();
+            }
+        ));
+        lookup_pattern_combo.connect_selected_notify(glib::clone!(
             #[weak(rename_to = window)]
             self,
             move |_| {
@@ -2476,6 +2536,7 @@ impl FlacsmithWindow {
             None => return,
         };
         let only_empty = lp.only_empty_switch.is_active();
+        let pattern = lookup_selected_pattern(&lp);
 
         while let Some(child) = lp.preview_list.first_child() {
             lp.preview_list.remove(&child);
@@ -2488,7 +2549,7 @@ impl FlacsmithWindow {
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("");
-            let parsed = parse_filename_tags(stem);
+            let parsed = parse_filename_for(&pattern, stem);
 
             // Prikaži samo fajlove gdje nešto možemo popuniti.
             let will_fill_track = parsed.track_number.is_some()
@@ -2546,6 +2607,7 @@ impl FlacsmithWindow {
             None => return,
         };
         let only_empty = lp.only_empty_switch.is_active();
+        let pattern = lookup_selected_pattern(&lp);
 
         let mut changed = 0u32;
         let mut files = imp.audio_files.borrow_mut();
@@ -2555,7 +2617,7 @@ impl FlacsmithWindow {
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("");
-            let parsed = parse_filename_tags(stem);
+            let parsed = parse_filename_for(&pattern, stem);
             let mut any = false;
 
             if let Some(v) = parsed.disc_number {
@@ -3172,7 +3234,7 @@ impl FlacsmithWindow {
         if imp.audio_files.borrow().is_empty() {
             imp.content_stack.set_visible_child_name("empty");
             imp.write_tags_button.set_sensitive(false);
-            imp.write_tags_row_sidebar.set_sensitive(false);
+            imp.write_tags_button_bottom.set_sensitive(false);
             imp.file_edit_row.set_sensitive(false);
             imp.tag_edit_row.set_sensitive(false);
             imp.tags_from_files_row.set_sensitive(false);
@@ -3326,7 +3388,7 @@ fn write_one_flac(
     }
 
     if !is_cue {
-        set_or_remove(&mut tag, "ARTIST", &f.artist);
+        set_or_remove(&mut tag, "ARTIST", &effective_track_artist(f));
         set_or_remove(&mut tag, "TITLE", &f.title);
         match f.track_number {
             Some(n) => tag.set_vorbis("TRACKNUMBER", vec![n.to_string()]),
@@ -3419,7 +3481,7 @@ fn write_one_lofty(
     }
 
     if !is_cue {
-        set_text(tag, ItemKey::TrackArtist, &f.artist);
+        set_text(tag, ItemKey::TrackArtist, &effective_track_artist(f));
         set_text(tag, ItemKey::TrackTitle, &f.title);
         match f.track_number {
             Some(n) => tag.set_track(n),
@@ -3442,6 +3504,20 @@ fn write_one_lofty(
     tag.save_to_path(&f.path, WriteOptions::default())
         .map_err(|e| format!("{}: {}", f.filename, e))?;
     Ok(())
+}
+
+/// Izvođač numere za UPIS. Za ne-VA albume prazno ARTIST polje nasleđuje
+/// Album Artist — mnogi playeri prikazuju per-track ARTIST, ne ALBUMARTIST,
+/// pa bi inače stajalo "Unknown Artist". Za VA (kompilacije) ostaje per-track.
+fn effective_track_artist(f: &AudioFile) -> Option<String> {
+    if f.compilation {
+        f.artist.clone()
+    } else {
+        match &f.artist {
+            Some(a) if !a.trim().is_empty() => Some(a.clone()),
+            _ => f.album_artist.clone(),
+        }
+    }
 }
 
 /// Postavi vorbis tag ako vrednost postoji, inače ukloni.
@@ -3571,6 +3647,117 @@ fn parse_filename_tags(stem: &str) -> FilenameTagResult {
     FilenameTagResult { title: Some(s.to_string()), ..Default::default() }
 }
 
+/// Vrati izabrani string iz combo-a paterna (ili "Auto-detect" ako nije postavljen).
+fn lookup_selected_pattern(lp: &imp::LookupPanel) -> String {
+    lp.pattern_combo
+        .selected_item()
+        .and_then(|o| o.downcast::<gtk::StringObject>().ok())
+        .map(|s| s.string().to_string())
+        .unwrap_or_else(|| "Auto-detect".to_string())
+}
+
+/// Parsiraj stem prema izabranom obrascu. "Auto-detect" koristi heuristiku;
+/// inače se primenjuje konkretan pattern (npr. "%n_%t").
+fn parse_filename_for(pattern_label: &str, stem: &str) -> FilenameTagResult {
+    if pattern_label == "Auto-detect" {
+        parse_filename_tags(stem)
+    } else {
+        parse_with_pattern(pattern_label, stem).unwrap_or_default()
+    }
+}
+
+/// Token u obrascu imena fajla.
+enum PatTok {
+    /// `%n` (track) ili `%d` (disc) — cifre.
+    Num(char),
+    /// `%t` (title) ili `%a` (artist) — tekst.
+    Txt(char),
+    /// Literalni razdvajač (npr. "_", " - ", ". ").
+    Lit(String),
+}
+
+/// Razloži pattern string na niz tokena (placeholderi + literali).
+fn tokenize_pattern(pattern: &str) -> Vec<PatTok> {
+    let mut toks = Vec::new();
+    let mut lit = String::new();
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            match chars.peek() {
+                Some('n') | Some('d') => {
+                    if !lit.is_empty() {
+                        toks.push(PatTok::Lit(std::mem::take(&mut lit)));
+                    }
+                    toks.push(PatTok::Num(*chars.peek().unwrap()));
+                    chars.next();
+                }
+                Some('t') | Some('a') => {
+                    if !lit.is_empty() {
+                        toks.push(PatTok::Lit(std::mem::take(&mut lit)));
+                    }
+                    toks.push(PatTok::Txt(*chars.peek().unwrap()));
+                    chars.next();
+                }
+                _ => lit.push(c),
+            }
+        } else {
+            lit.push(c);
+        }
+    }
+    if !lit.is_empty() {
+        toks.push(PatTok::Lit(lit));
+    }
+    toks
+}
+
+/// Pokušaj da parsiraš stem prema eksplicitnom obrascu. Vraća None ako ne odgovara.
+/// `%n`/`%d` = cifre; `%a`/`%t` = tekst do sledećeg literalnog razdvajača (ili do kraja).
+fn parse_with_pattern(pattern: &str, stem: &str) -> Option<FilenameTagResult> {
+    let toks = tokenize_pattern(pattern);
+    let mut res = FilenameTagResult::default();
+    let mut rest = stem.trim();
+
+    for i in 0..toks.len() {
+        match &toks[i] {
+            PatTok::Lit(s) => {
+                rest = rest.strip_prefix(s.as_str())?;
+            }
+            PatTok::Num(kind) => {
+                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if digits.is_empty() {
+                    return None;
+                }
+                rest = &rest[digits.len()..];
+                let val: u32 = digits.parse().ok()?;
+                match kind {
+                    'n' => res.track_number = Some(val),
+                    'd' => res.disc_number = Some(val),
+                    _ => {}
+                }
+            }
+            PatTok::Txt(kind) => {
+                // Granica je sledeći literal (prva pojava), inače kraj stringa.
+                let end = match toks.get(i + 1) {
+                    Some(PatTok::Lit(next)) => rest.find(next.as_str())?,
+                    _ => rest.len(),
+                };
+                let val = rest[..end].trim().to_string();
+                if val.is_empty() {
+                    return None;
+                }
+                rest = &rest[end..];
+                match kind {
+                    't' => res.title = Some(val),
+                    'a' => res.artist = Some(val),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    Some(res)
+}
+
 /// `1.01. remainder` → Some((1, 1, "remainder"))
 fn try_disc_track_dot(s: &str) -> Option<Option<(u32, u32, &str)>> {
     // Format: D.NN. remainder  (D = 1-2 cifre, NN = 1-3 cifre, tačka, razmak)
@@ -3597,7 +3784,8 @@ fn try_disc_track_dash(s: &str) -> Option<(u32, u32, &str)> {
     Some((disc, track, remainder.trim()))
 }
 
-/// `01 - remainder` ili `01. remainder` → Some(("01", "remainder"))
+/// `01 - remainder`, `01. remainder`, `01_remainder` ili `01 remainder`
+/// → Some(("01", "remainder"))
 fn try_track_prefix(s: &str) -> Option<(&str, &str)> {
     // Format: NN - rest  ili  NN. rest
     if let Some((left, right)) = s.split_once(" - ") {
@@ -3610,6 +3798,17 @@ fn try_track_prefix(s: &str) -> Option<(&str, &str)> {
         let left = left.trim();
         if left.chars().all(|c| c.is_ascii_digit()) && !left.is_empty() {
             return Some((left, right.trim()));
+        }
+    }
+    // NN_rest ili NN rest (donja crta / razmak bez crtice) — vodeće cifre = broj.
+    let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if !digits.is_empty() && digits.len() < s.len() {
+        let rest = &s[digits.len()..];
+        if let Some(after) = rest.strip_prefix('_').or_else(|| rest.strip_prefix(' ')) {
+            let after = after.trim();
+            if !after.is_empty() {
+                return Some((&s[..digits.len()], after));
+            }
         }
     }
     None
