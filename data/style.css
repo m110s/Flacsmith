@@ -165,3 +165,14 @@
     border-radius: 12px;
     box-shadow: 0 2px 12px alpha(black, 0.22);
 }
+
+/* Online Lookup preview — upozorenje kada se broj numera ne poklapa. */
+.count-warn {
+    color: @warning_color;
+    font-weight: bold;
+}
+
+.count-ok {
+    color: @success_color;
+    font-weight: bold;
+}

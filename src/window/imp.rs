@@ -172,6 +172,9 @@ pub struct FlacsmithWindow {
     pub mb_results: RefCell<Vec<crate::musicbrainz::MbRelease>>,
     /// Detaljno izabrano izdanje (sa numerama), spremno za Apply.
     pub mb_detail: RefCell<Option<crate::musicbrainz::MbReleaseDetail>>,
+    /// Keš preuzetih detalja po MBID-u — re-otvaranje istog albuma je instant
+    /// (izbegava ponovni mrežni poziv ka MusicBrainz, koji ume da traje 3–4s).
+    pub mb_detail_cache: RefCell<std::collections::HashMap<String, crate::musicbrainz::MbReleaseDetail>>,
     /// GtkStack unutar panela — prebacuje između stranica.
     pub panel_stack: RefCell<Option<gtk::Stack>>,
     /// Per-track redovi u editoru.
@@ -314,6 +317,7 @@ impl Default for FlacsmithWindow {
             online_panel: RefCell::new(None),
             mb_results: RefCell::new(Vec::new()),
             mb_detail: RefCell::new(None),
+            mb_detail_cache: RefCell::new(std::collections::HashMap::new()),
             panel_stack: RefCell::new(None),
             editor_track_rows: RefCell::new(Vec::new()),
             editor_grouped: std::cell::Cell::new(false),

@@ -1692,6 +1692,8 @@ impl FlacsmithWindow {
         mb_results_list.set_selection_mode(gtk::SelectionMode::Single);
         mb_results_list.set_valign(gtk::Align::Start);
         mb_results_list.set_show_separators(true);
+        // Jedan klik samo selektuje (highlight); dupli klik (row-activated) otvara preview.
+        mb_results_list.set_activate_on_single_click(false);
         let mb_results_placeholder = gtk::Label::new(Some("Search results will appear here."));
         mb_results_placeholder.add_css_class("dim-label");
         mb_results_placeholder.set_margin_top(18);
@@ -1843,7 +1845,7 @@ impl FlacsmithWindow {
         mb_results_list.connect_row_activated(glib::clone!(
             #[weak(rename_to = window)]
             self,
-            move |_, row| { window.mb_on_result_activated(row.index() as usize); }
+            move |_, row| { window.mb_open(row.index() as usize); }
         ));
         mb_apply_btn.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
@@ -2715,6 +2717,7 @@ impl FlacsmithWindow {
         }
         imp.mb_results.borrow_mut().clear();
         imp.mb_detail.replace(None);
+        imp.mb_detail_cache.borrow_mut().clear();
         op.apply_btn.set_sensitive(false);
         op.status_label.set_text("Searching MusicBrainz…");
         op.search_btn.set_sensitive(false);
@@ -2771,7 +2774,7 @@ impl FlacsmithWindow {
                     preview_btn.connect_clicked(glib::clone!(
                         #[weak(rename_to = window)]
                         self,
-                        move |_| { window.mb_show_preview(i); }
+                        move |_| { window.mb_open(i); }
                     ));
                     row.add_suffix(&preview_btn);
 
@@ -2783,38 +2786,16 @@ impl FlacsmithWindow {
     }
 
     /// Korisnik izabrao izdanje → preuzmi detalje (numere) u pozadini.
-    fn mb_on_result_activated(&self, index: usize) {
+    /// Selektuj album u listi i otvori njegov preview (dupli klik ILI Preview dugme).
+    /// Oba postupka daju isti rezultat: selekcija ostaje + učitavanje + preview.
+    fn mb_open(&self, index: usize) {
         let imp = self.imp();
-        let op = match imp.online_panel.borrow().clone() {
-            Some(p) => p,
-            None => return,
-        };
-        let mbid = match imp.mb_results.borrow().get(index) {
-            Some(r) => r.id.clone(),
-            None => return,
-        };
-        op.status_label.set_text("Loading tracks…");
-        op.apply_btn.set_sensitive(false);
-
-        let result = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let result2 = result.clone();
-        std::thread::spawn(move || {
-            *result2.lock().unwrap() = Some(crate::musicbrainz::fetch_release(&mbid));
-        });
-
-        let win_weak = self.downgrade();
-        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
-            let done = result.lock().unwrap().take();
-            match done {
-                Some(r) => {
-                    if let Some(win) = win_weak.upgrade() {
-                        win.mb_on_detail_done(r);
-                    }
-                    glib::ControlFlow::Break
-                }
-                None => glib::ControlFlow::Continue,
+        if let Some(op) = imp.online_panel.borrow().clone() {
+            if let Some(row) = op.results_list.row_at_index(index as i32) {
+                op.results_list.select_row(Some(&row));
             }
-        });
+        }
+        self.mb_show_preview(index);
     }
 
     /// Obradi preuzeto izdanje: keširaj detalje i omogući Apply.
@@ -2936,7 +2917,8 @@ impl FlacsmithWindow {
         self.update_write_tags_state();
     }
 
-    /// Pregled svih tagova izabranog izdanja — preuzmi detalje i otvori popup.
+    /// Preuzmi detalje izabranog izdanja, keširaj ih (mb_detail + Apply) i otvori preview.
+    /// Jedan mrežni poziv pokriva i selekciju (za Apply) i preview dijalog.
     fn mb_show_preview(&self, index: usize) {
         let imp = self.imp();
         let op = match imp.online_panel.borrow().clone() {
@@ -2947,7 +2929,16 @@ impl FlacsmithWindow {
             Some(r) => r.id.clone(),
             None => return,
         };
-        op.status_label.set_text("Loading tags for preview…");
+
+        // Keš pogodak → instant, bez mreže.
+        if let Some(detail) = imp.mb_detail_cache.borrow().get(&mbid).cloned() {
+            self.mb_on_detail_done(Ok(detail.clone()));
+            self.mb_present_dialog(detail);
+            return;
+        }
+
+        op.status_label.set_text("Loading tracks…");
+        op.apply_btn.set_sensitive(false);
 
         let result = std::sync::Arc::new(std::sync::Mutex::new(None));
         let result2 = result.clone();
@@ -2961,7 +2952,18 @@ impl FlacsmithWindow {
             match done {
                 Some(r) => {
                     if let Some(win) = win_weak.upgrade() {
-                        win.mb_present_preview(r);
+                        // Keširaj uspešan rezultat za sledeće otvaranje.
+                        if let Ok(detail) = &r {
+                            win.imp()
+                                .mb_detail_cache
+                                .borrow_mut()
+                                .insert(detail.release.id.clone(), detail.clone());
+                        }
+                        // Stanje (mb_detail + Apply + status), pa otvori dijalog ako je OK.
+                        win.mb_on_detail_done(r.clone());
+                        if let Ok(detail) = r {
+                            win.mb_present_dialog(detail);
+                        }
                     }
                     glib::ControlFlow::Break
                 }
@@ -2970,33 +2972,14 @@ impl FlacsmithWindow {
         });
     }
 
-    /// Otvori AdwDialog sa svim tagovima izdanja (read-only preview + Close).
-    fn mb_present_preview(&self, result: Result<crate::musicbrainz::MbReleaseDetail, String>) {
+    /// Sagradi i prikaži AdwDialog sa side-by-side poređenjem (MusicBrainz vs lokalni).
+    fn mb_present_dialog(&self, detail: crate::musicbrainz::MbReleaseDetail) {
         let imp = self.imp();
-        let op = imp.online_panel.borrow().clone();
-
-        let detail = match result {
-            Ok(d) => d,
-            Err(e) => {
-                if let Some(op) = &op {
-                    op.status_label.set_text(&e);
-                }
-                return;
-            }
-        };
-
-        // Vrati status na neutralno stanje.
-        if let Some(op) = &op {
-            op.status_label.set_text(&format!(
-                "{} result(s). Select one to load tracks.",
-                imp.mb_results.borrow().len()
-            ));
-        }
 
         let dialog = adw::Dialog::new();
         dialog.set_title(&detail.release.title);
-        dialog.set_content_width(480);
-        dialog.set_content_height(620);
+        dialog.set_content_width(880);
+        dialog.set_content_height(920);
 
         let tv = adw::ToolbarView::new();
         let header = adw::HeaderBar::new();
@@ -3007,61 +2990,234 @@ impl FlacsmithWindow {
         )));
         let close = gtk::Button::with_label("Close");
         close.add_css_class("flat");
+        close.add_css_class("close-edit-btn");
         header.pack_end(&close);
         tv.add_top_bar(&header);
 
-        let page = adw::PreferencesPage::new();
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        body.set_margin_top(16);
+        body.set_margin_bottom(16);
+        body.set_margin_start(16);
+        body.set_margin_end(16);
 
-        let g1 = adw::PreferencesGroup::new();
-        g1.set_title("Release");
-        let add_row = |g: &adw::PreferencesGroup, title: &str, value: &str| {
-            if value.is_empty() {
-                return;
-            }
-            let r = adw::ActionRow::new();
-            r.set_title(title);
-            r.set_subtitle(&glib::markup_escape_text(value));
-            r.set_subtitle_selectable(true);
-            g.add(&r);
-        };
-        add_row(&g1, "Album", &detail.release.title);
-        add_row(&g1, "Artist", &detail.release.artist);
-        add_row(&g1, "Year", &detail.release.year().unwrap_or_default());
-        add_row(&g1, "Date", &detail.release.date.clone().unwrap_or_default());
-        add_row(&g1, "Country", &detail.release.country.clone().unwrap_or_default());
-        add_row(&g1, "Label", &detail.release.label.clone().unwrap_or_default());
-        add_row(
-            &g1,
-            "Tracks",
-            &detail
-                .release
-                .track_count
-                .map(|n| n.to_string())
-                .unwrap_or_default(),
-        );
+        // Kompaktan "Release" blok — ključne info o izdanju (bold ključevi, wrap).
+        let rel_head = gtk::Label::new(Some("Release"));
+        rel_head.set_halign(gtk::Align::Start);
+        rel_head.add_css_class("heading");
+        body.append(&rel_head);
+
+        let mut rel_parts: Vec<String> = Vec::new();
+        let esc = |s: &str| glib::markup_escape_text(s).to_string();
+        if let Some(y) = detail.release.year() {
+            rel_parts.push(format!("<b>Year:</b> {}", esc(&y)));
+        }
+        if let Some(d) = &detail.release.date {
+            rel_parts.push(format!("<b>Date:</b> {}", esc(d)));
+        }
+        if let Some(c) = &detail.release.country {
+            rel_parts.push(format!("<b>Country:</b> {}", esc(c)));
+        }
+        if let Some(l) = &detail.release.label {
+            rel_parts.push(format!("<b>Label:</b> {}", esc(l)));
+        }
         if detail.disc_count > 1 {
-            add_row(&g1, "Discs", &detail.disc_count.to_string());
+            rel_parts.push(format!("<b>Discs:</b> {}", detail.disc_count));
         }
-        page.add(&g1);
+        if !rel_parts.is_empty() {
+            let rel = gtk::Label::new(None);
+            rel.set_use_markup(true);
+            rel.set_markup(&rel_parts.join("      "));
+            rel.set_halign(gtk::Align::Start);
+            rel.set_xalign(0.0);
+            rel.set_wrap(true);
+            body.append(&rel);
+        }
 
-        let g2 = adw::PreferencesGroup::new();
-        g2.set_title("Tracks");
-        for t in &detail.tracks {
-            let r = adw::ActionRow::new();
-            let num = if detail.disc_count > 1 {
-                format!("{}-{:02}", t.disc, t.position)
-            } else {
-                format!("{:02}", t.position)
-            };
-            r.set_title(&glib::markup_escape_text(&format!("{}. {}", num, t.title)));
-            if let Some(a) = &t.artist {
-                r.set_subtitle(&glib::markup_escape_text(a));
+        // Podaci za poređenje.
+        let multi = detail.disc_count > 1;
+        let mb_rows: Vec<(String, String)> = detail
+            .tracks
+            .iter()
+            .map(|t| {
+                let num = if multi {
+                    format!("{}-{:02}", t.disc, t.position)
+                } else {
+                    format!("{:02}", t.position)
+                };
+                (num, t.title.clone())
+            })
+            .collect();
+        let locals: Vec<(String, Option<String>)> = imp
+            .audio_files
+            .borrow()
+            .iter()
+            .map(|f| (f.filename.clone(), f.title.clone()))
+            .collect();
+
+        let mb_count = mb_rows.len();
+        let local_count = locals.len();
+
+        // Red sa brojevima numera (zeleno ako se poklapa, narandžasto ako ne).
+        let count = gtk::Label::new(None);
+        count.set_halign(gtk::Align::Start);
+        count.set_use_markup(true);
+        let counts_match = mb_count == local_count;
+        count.set_markup(&format!(
+            "MusicBrainz: <b>{}</b> tracks    ·    Your files: <b>{}</b> tracks{}",
+            mb_count,
+            local_count,
+            if counts_match { "" } else { "    —  counts differ" }
+        ));
+        count.add_css_class(if counts_match { "count-ok" } else { "count-warn" });
+        body.append(&count);
+
+        // Zaglavlje kolona + toggle (Filenames / Tags).
+        let mode_btn = gtk::Button::with_label("Show tags");
+        mode_btn.add_css_class("flat");
+        mode_btn.set_valign(gtk::Align::Center);
+
+        // Zaglavlje: dve homogene polovine (fiksno 50/50) — levo MB, desno originali.
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        head.set_homogeneous(true);
+        head.set_margin_top(4);
+        head.set_margin_start(12);
+        head.set_margin_end(12);
+
+        let head_left = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let hnum = gtk::Label::new(Some("#"));
+        hnum.set_width_chars(3);
+        hnum.set_xalign(0.0);
+        hnum.add_css_class("heading");
+        let hmb = gtk::Label::new(Some(&format!("MusicBrainz ({})", mb_count)));
+        hmb.set_xalign(0.0);
+        hmb.set_hexpand(true);
+        hmb.add_css_class("heading");
+        head_left.append(&hnum);
+        head_left.append(&hmb);
+
+        let head_right = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let hloc_lbl = gtk::Label::new(Some(&format!("Your files ({})", local_count)));
+        hloc_lbl.set_xalign(0.0);
+        hloc_lbl.set_hexpand(true);
+        hloc_lbl.add_css_class("heading");
+        head_right.append(&hloc_lbl);
+        head_right.append(&mode_btn);
+
+        head.append(&head_left);
+        head.append(&head_right);
+        body.append(&head);
+
+        // Lista poređenja u card frame-u (uniformno).
+        let list = gtk::ListBox::new();
+        list.set_selection_mode(gtk::SelectionMode::None);
+        list.set_show_separators(true);
+        let scroll = gtk::ScrolledWindow::new();
+        scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
+        scroll.set_vexpand(true);
+        scroll.set_child(Some(&list));
+        let frame = gtk::Frame::new(None);
+        frame.set_vexpand(true);
+        frame.add_css_class("card");
+        frame.add_css_class("view");
+        frame.set_child(Some(&scroll));
+        body.append(&frame);
+
+        // Builder redova — poziva se inicijalno i na toggle.
+        let rebuild = std::rc::Rc::new({
+            let list = list.clone();
+            move |show_tags: bool| {
+                while let Some(c) = list.first_child() {
+                    list.remove(&c);
+                }
+                let n = mb_rows.len().max(locals.len());
+                for i in 0..n {
+                    let num = mb_rows
+                        .get(i)
+                        .map(|(num, _)| num.clone())
+                        .unwrap_or_else(|| format!("{:02}", i + 1));
+                    let (mb_title, mb_present) = match mb_rows.get(i) {
+                        Some((_, t)) => (t.clone(), true),
+                        None => ("—".to_string(), false),
+                    };
+                    let (local, local_present) = match locals.get(i) {
+                        Some((fname, title)) => {
+                            let v = if show_tags {
+                                title
+                                    .clone()
+                                    .filter(|s| !s.trim().is_empty())
+                                    .unwrap_or_else(|| "(no title)".to_string())
+                            } else {
+                                fname.clone()
+                            };
+                            (v, true)
+                        }
+                        None => ("—".to_string(), false),
+                    };
+
+                    // Dve homogene polovine (fiksno 50/50): levo broj+MB, desno original.
+                    let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                    row_box.set_homogeneous(true);
+                    row_box.set_margin_top(6);
+                    row_box.set_margin_bottom(6);
+                    row_box.set_margin_start(12);
+                    row_box.set_margin_end(12);
+
+                    let left = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                    let lnum = gtk::Label::new(Some(&num));
+                    lnum.set_width_chars(3);
+                    lnum.set_xalign(0.0);
+                    lnum.add_css_class("dim-label");
+                    let lmb = gtk::Label::new(Some(&mb_title));
+                    lmb.set_xalign(0.0);
+                    lmb.set_hexpand(true);
+                    lmb.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    if !mb_present {
+                        lmb.add_css_class("dim-label");
+                    }
+                    left.append(&lnum);
+                    left.append(&lmb);
+
+                    let right = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                    let lloc = gtk::Label::new(Some(&local));
+                    lloc.set_xalign(0.0);
+                    lloc.set_hexpand(true);
+                    lloc.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    if !local_present {
+                        lloc.add_css_class("dim-label");
+                    }
+                    right.append(&lloc);
+
+                    row_box.append(&left);
+                    row_box.append(&right);
+
+                    let row = gtk::ListBoxRow::new();
+                    row.set_selectable(false);
+                    row.set_activatable(false);
+                    row.set_child(Some(&row_box));
+                    list.append(&row);
+                }
             }
-            g2.add(&r);
-        }
-        page.add(&g2);
+        });
+        rebuild(false);
 
-        tv.set_content(Some(&page));
+        // Toggle Filenames ↔ Tags.
+        let show_tags = std::rc::Rc::new(std::cell::Cell::new(false));
+        mode_btn.connect_clicked(glib::clone!(
+            #[strong]
+            show_tags,
+            #[strong]
+            rebuild,
+            #[weak]
+            mode_btn,
+            move |_| {
+                let v = !show_tags.get();
+                show_tags.set(v);
+                rebuild(v);
+                mode_btn.set_label(if v { "Show filenames" } else { "Show tags" });
+            }
+        ));
+
+        tv.set_content(Some(&body));
         dialog.set_child(Some(&tv));
 
         close.connect_clicked(glib::clone!(

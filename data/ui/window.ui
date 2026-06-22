@@ -3,9 +3,9 @@
   <template class="FlacsmithWindow" parent="AdwApplicationWindow">
     <property name="title">Flacsmith</property>
     <property name="default-width">870</property>
-    <property name="default-height">900</property>
+    <property name="default-height">1000</property>
     <property name="width-request">870</property>
-    <property name="height-request">900</property>
+    <property name="height-request">1000</property>
 
     <!-- Main Split View Layout -->
     <child>
