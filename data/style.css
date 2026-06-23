@@ -166,6 +166,12 @@
     box-shadow: 0 2px 12px alpha(black, 0.22);
 }
 
+/* Tags mod glavne liste — netagovan red (fallback na ime fajla): dim + kurziv. */
+.untagged-row {
+    font-style: italic;
+    opacity: 0.55;
+}
+
 /* Online Lookup preview — upozorenje kada se broj numera ne poklapa. */
 .count-warn {
     color: @warning_color;

@@ -108,6 +108,10 @@ pub struct FlacsmithWindow {
     #[template_child]
     pub sidebar_view_stack: TemplateChild<adw::ViewStack>,
 
+    /// Content NavigationPage — naslov se menja "Converter" ↔ "Tagger" po tabu.
+    #[template_child]
+    pub content_page: TemplateChild<adw::NavigationPage>,
+
     #[template_child]
     pub tag_edit_list: TemplateChild<gtk::ListBox>,
     #[template_child]
@@ -181,6 +185,8 @@ pub struct FlacsmithWindow {
     pub editor_track_rows: RefCell<Vec<TrackRow>>,
     /// `true` kad su numere u editoru grupisane po diskovima (multi-disc album).
     pub editor_grouped: std::cell::Cell<bool>,
+    /// `true` kad je aktivan Tags tab → glavna lista prikazuje tagove umesto imena fajlova.
+    pub tag_view_mode: std::cell::Cell<bool>,
     /// Snapshot originalnih tagova (po id-u) za "Reset Tags".
     pub original_files: RefCell<std::collections::HashMap<u64, AudioFile>>,
     /// Snapshot originalnih putanja fajlova (poravnato po redosledu) za "Reset Names".
@@ -288,6 +294,7 @@ impl Default for FlacsmithWindow {
             write_tags_button: TemplateChild::default(),
             write_tags_button_bottom: TemplateChild::default(),
             sidebar_view_stack: TemplateChild::default(),
+            content_page: TemplateChild::default(),
             progress_box: TemplateChild::default(),
             progress_bar: TemplateChild::default(),
             current_file_label: TemplateChild::default(),
@@ -321,6 +328,7 @@ impl Default for FlacsmithWindow {
             panel_stack: RefCell::new(None),
             editor_track_rows: RefCell::new(Vec::new()),
             editor_grouped: std::cell::Cell::new(false),
+            tag_view_mode: std::cell::Cell::new(false),
             original_files: RefCell::new(std::collections::HashMap::new()),
             original_names: RefCell::new(Vec::new()),
             preserve_names: std::cell::Cell::new(false),

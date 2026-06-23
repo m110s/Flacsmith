@@ -346,6 +346,42 @@ impl AudioFile {
         }
     }
 
+    /// Naziv za prikaz u Tags modu: "NN.  Naslov" (+ "  —  Izvođač" za VA/kompilacije).
+    /// Vraća `(tekst, is_untagged)`; `is_untagged=true` kad nema naslova → fallback na
+    /// ime fajla (red se prikazuje zatamnjen/kurziv da se vidi da nije tagovan).
+    pub fn tag_display_name(&self) -> (String, bool) {
+        let num = self
+            .cue_track
+            .as_ref()
+            .map(|t| t.number)
+            .or(self.track_number);
+        let title = self
+            .cue_track
+            .as_ref()
+            .map(|t| t.title.clone())
+            .or_else(|| self.title.clone())
+            .filter(|s| !s.trim().is_empty());
+
+        match title {
+            Some(t) => {
+                let base = match num {
+                    Some(n) => format!("{:02}.  {}", n, t),
+                    None => t,
+                };
+                let full = if self.compilation {
+                    match self.artist.as_ref().filter(|s| !s.trim().is_empty()) {
+                        Some(a) => format!("{}  —  {}", base, a),
+                        None => base,
+                    }
+                } else {
+                    base
+                };
+                (full, false)
+            }
+            None => (self.display_name(), true),
+        }
+    }
+
     /// Osnova imena izlaznog fajla (bez ekstenzije), očišćena za fajl-sistem.
     /// Multi-disc (disc_total > 1): prefiks "D-" ispred broja numere da se istoimene
     /// numere sa različitih diskova ne pregaze u istom Converted/ folderu.

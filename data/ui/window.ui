@@ -438,7 +438,7 @@
 
         <!-- MAIN CONTENT -->
         <property name="content">
-          <object class="AdwNavigationPage">
+          <object class="AdwNavigationPage" id="content_page">
             <property name="title">Converter</property>
             <property name="tag">content</property>
             <property name="child">

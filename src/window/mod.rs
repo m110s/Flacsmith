@@ -337,9 +337,10 @@ impl FlacsmithWindow {
         }
 
         {
+            let tag_mode = imp.tag_view_mode.get();
             let mut audio_files = imp.audio_files.borrow_mut();
             for audio_file in expanded_all {
-                let file_row = FileRow::new(&audio_file);
+                let file_row = FileRow::new(&audio_file, tag_mode);
 
                 let file_row_clone = file_row.clone();
                 file_row.imp().remove_button.connect_clicked(glib::clone!(
@@ -797,7 +798,8 @@ impl FlacsmithWindow {
         }
     }
 
-    /// Donje desno dugme: Conversion tab → Convert Files, Tags tab → Write Tags.
+    /// Reaguj na promenu sidebar taba: kontekstualno donje dugme + prikaz glavne liste.
+    /// Conversion → Convert Files + imena fajlova; Tags → Write Tags + tagovi.
     fn update_bottom_action_button(&self) {
         let imp = self.imp();
         let on_tags = imp
@@ -807,6 +809,16 @@ impl FlacsmithWindow {
             .unwrap_or(false);
         imp.convert_button.set_visible(!on_tags);
         imp.write_tags_button_bottom.set_visible(on_tags);
+
+        // Naslov u header baru prati mod.
+        imp.content_page
+            .set_title(if on_tags { "Tagger" } else { "Converter" });
+
+        // Glavna lista: Tags tab prikazuje tagove, Conversion imena fajlova.
+        if imp.tag_view_mode.get() != on_tags {
+            imp.tag_view_mode.set(on_tags);
+            self.refresh_file_list_display();
+        }
     }
 
     /// Upiše trenutne (Apply-ovane) tagove + cover u ORIGINALNE FLAC fajlove.
@@ -2343,6 +2355,7 @@ impl FlacsmithWindow {
     fn refresh_file_list_display(&self) {
         let imp = self.imp();
         let files = imp.audio_files.borrow();
+        let tag_mode = imp.tag_view_mode.get();
 
         let mut child = imp.file_list.first_child();
         while let Some(row) = child {
@@ -2350,7 +2363,7 @@ impl FlacsmithWindow {
                 if let Some(file_row) = widget.downcast_ref::<FileRow>() {
                     let id = file_row.id();
                     if let Some(af) = files.iter().find(|f| f.id == id) {
-                        file_row.refresh(af);
+                        file_row.refresh(af, tag_mode);
                     }
                 }
             }
@@ -2661,8 +2674,9 @@ impl FlacsmithWindow {
         toast.set_timeout(3);
         imp.toast_overlay.add_toast(toast);
 
-        // Osveži header i stanje Write Tags.
+        // Osveži header, listu (Tags mod) i stanje Write Tags.
         self.update_album_header();
+        self.refresh_file_list_display();
         self.update_write_tags_state();
     }
 
@@ -2914,6 +2928,7 @@ impl FlacsmithWindow {
         imp.toast_overlay.add_toast(toast);
 
         self.update_album_header();
+        self.refresh_file_list_display();
         self.update_write_tags_state();
     }
 
