@@ -2,14 +2,13 @@ use crate::settings::{AppSettings, ColorScheme, PRESERVABLE_TAGS};
 use gtk::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
-use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::cell::Cell;
 use std::rc::Rc;
 
 pub struct PreferencesWindow {
     pub dialog: adw::PreferencesDialog,
-    output_directory: Rc<RefCell<Option<PathBuf>>>,
     delete_originals_switch: adw::SwitchRow,
+    keep_unconverted_switch: adw::SwitchRow,
     thread_count_spin: adw::SpinRow,
     color_scheme: Rc<Cell<ColorScheme>>,
     /// Po jedan prekidač za svaku kategoriju tagova koja se može sačuvati (id, switch).
@@ -17,7 +16,7 @@ pub struct PreferencesWindow {
 }
 
 impl PreferencesWindow {
-    pub fn new(parent: &impl IsA<gtk::Window>, settings: &AppSettings) -> Self {
+    pub fn new(_parent: &impl IsA<gtk::Window>, settings: &AppSettings) -> Self {
         let dialog = adw::PreferencesDialog::new();
 
         // Create preferences page
@@ -99,90 +98,6 @@ impl PreferencesWindow {
         appearance_group.add(&theme_row);
         page.add(&appearance_group);
 
-        // Output Settings Group
-        let output_group = adw::PreferencesGroup::new();
-        output_group.set_title("Output Settings");
-        output_group.set_description(Some("Configure where converted files will be saved"));
-
-        let output_directory = Rc::new(RefCell::new(settings.output_directory_path()));
-
-        let output_row = adw::ActionRow::new();
-        output_row.set_title("Output Directory");
-
-        // Current selection label row
-        let selection_row = adw::ActionRow::new();
-        selection_row.set_title("Current Selection");
-        selection_row.add_css_class("property");
-
-        let initial_label = if let Some(ref path) = settings.output_directory {
-            path.clone()
-        } else {
-            "Same as source files".to_string()
-        };
-
-        let selection_label = gtk::Label::new(Some(&initial_label));
-        selection_label.set_halign(gtk::Align::Start);
-        selection_label.add_css_class("dim-label");
-        selection_label.add_css_class("caption");
-        selection_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-        selection_row.add_suffix(&selection_label);
-
-        // Button box
-        let button_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        button_box.set_valign(gtk::Align::Center);
-
-        // Same as Source button
-        let same_as_source_button = gtk::Button::with_label("Same as Source");
-        same_as_source_button.add_css_class("flat");
-
-        let output_dir_clone_same = output_directory.clone();
-        let label_clone_same = selection_label.clone();
-        same_as_source_button.connect_clicked(move |_| {
-            output_dir_clone_same.replace(None);
-            label_clone_same.set_label("Same as source files");
-        });
-
-        button_box.append(&same_as_source_button);
-
-        // Choose Folder button
-        let choose_button = gtk::Button::with_label("Choose Folder");
-        choose_button.add_css_class("flat");
-
-        let output_dir_clone = output_directory.clone();
-        let label_clone = selection_label.clone();
-        let parent_clone = parent.clone();
-        choose_button.connect_clicked(move |_| {
-            let dialog = gtk::FileChooserNative::new(
-                Some("Choose Output Directory"),
-                Some(&parent_clone),
-                gtk::FileChooserAction::SelectFolder,
-                Some("Select"),
-                Some("Cancel"),
-            );
-
-            let output_dir_clone2 = output_dir_clone.clone();
-            let label_clone2 = label_clone.clone();
-            dialog.connect_response(move |dialog, response| {
-                if response == gtk::ResponseType::Accept {
-                    if let Some(file) = dialog.file() {
-                        if let Some(path) = file.path() {
-                            label_clone2.set_label(&path.to_string_lossy());
-                            output_dir_clone2.replace(Some(path.clone()));
-                        }
-                    }
-                }
-            });
-
-            dialog.show();
-        });
-
-        button_box.append(&choose_button);
-        output_row.add_suffix(&button_box);
-
-        output_group.add(&output_row);
-        output_group.add(&selection_row);
-        page.add(&output_group);
-
         // Processing Settings Group
         let processing_group = adw::PreferencesGroup::new();
         processing_group.set_title("Processing Settings");
@@ -190,11 +105,20 @@ impl PreferencesWindow {
 
         let delete_originals_switch = adw::SwitchRow::new();
         delete_originals_switch.set_title("Delete originals after conversion");
-        delete_originals_switch
-            .set_subtitle("Permanently remove original files after successful conversion");
+        delete_originals_switch.set_subtitle(
+            "Automatically remove the Original folder after a successful conversion \
+             (otherwise use the trash button in the sidebar)",
+        );
         delete_originals_switch.set_active(settings.delete_originals);
-
         processing_group.add(&delete_originals_switch);
+
+        let keep_unconverted_switch = adw::SwitchRow::new();
+        keep_unconverted_switch.set_title("Keep non-converted files in list");
+        keep_unconverted_switch
+            .set_subtitle("After conversion, also reload files you didn't convert");
+        keep_unconverted_switch.set_active(settings.keep_unconverted_in_list);
+        processing_group.add(&keep_unconverted_switch);
+
         page.add(&processing_group);
 
         // Performance Settings Group
@@ -244,8 +168,8 @@ impl PreferencesWindow {
 
         Self {
             dialog,
-            output_directory,
             delete_originals_switch,
+            keep_unconverted_switch,
             thread_count_spin,
             color_scheme,
             preserve_switches,
@@ -260,12 +184,8 @@ impl PreferencesWindow {
         // Krećemo od postojećih da sačuvamo polja kojima Preferences ne upravlja
         // (npr. dimenzije prozora).
         let mut settings = AppSettings::load();
-        settings.output_directory = self
-            .output_directory
-            .borrow()
-            .as_ref()
-            .map(|p| p.to_string_lossy().to_string());
         settings.delete_originals = self.delete_originals_switch.is_active();
+        settings.keep_unconverted_in_list = self.keep_unconverted_switch.is_active();
         settings.thread_count = self.thread_count_spin.value() as u32;
         settings.color_scheme = self.color_scheme.get();
         settings.preserve_tag_categories = self

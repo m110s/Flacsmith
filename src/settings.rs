@@ -111,7 +111,6 @@ fn default_window_height() -> i32 {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
-    pub output_directory: Option<String>,
     pub delete_originals: bool,
     pub thread_count: u32,
     #[serde(default)]
@@ -134,12 +133,15 @@ pub struct AppSettings {
     /// Online Lookup: popuni i naslove numera po broju (pamti poslednje stanje slidera).
     #[serde(default = "default_true")]
     pub mb_set_track_titles: bool,
+    /// Posle in-place konverzije zadrži i nekonvertovane (nečekirane) fajlove u listi.
+    /// Podrazumevano se učitavaju samo konvertovani fajlovi.
+    #[serde(default)]
+    pub keep_unconverted_in_list: bool,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            output_directory: None,
             delete_originals: false,
             thread_count: num_cpus::get() as u32,
             color_scheme: ColorScheme::Auto,
@@ -150,6 +152,7 @@ impl Default for AppSettings {
             preserve_tag_categories: default_preserve_tags(),
             mb_only_fill_empty: true,
             mb_set_track_titles: true,
+            keep_unconverted_in_list: false,
         }
     }
 }
@@ -209,9 +212,5 @@ impl AppSettings {
 
         println!("Saved settings to: {:?}", config_file);
         Ok(())
-    }
-
-    pub fn output_directory_path(&self) -> Option<PathBuf> {
-        self.output_directory.as_ref().map(PathBuf::from)
     }
 }

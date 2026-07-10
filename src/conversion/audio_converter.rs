@@ -1,5 +1,5 @@
 use crate::models::{AudioFile, ConversionProfile};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 pub struct AudioConverter;
@@ -313,22 +313,6 @@ impl AudioConverter {
         base64_encode(&block)
     }
 
-    pub fn get_output_path(
-        audio_file: &AudioFile,
-        output_dir: Option<&Path>,
-        profile: ConversionProfile,
-    ) -> PathBuf {
-        let extension = profile.output_extension();
-        let output_filename = format!("{}.{}", audio_file.output_stem(), extension);
-
-        if let Some(dir) = output_dir {
-            dir.join(output_filename)
-        } else {
-            let parent = audio_file.path.parent().unwrap_or_else(|| Path::new("."));
-            let converted_dir = parent.join("Converted");
-            converted_dir.join(output_filename)
-        }
-    }
 }
 
 /// Standardni base64 enkoder (RFC 4648), bez zavisnosti od eksternog crate-a.

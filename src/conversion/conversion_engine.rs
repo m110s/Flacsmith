@@ -32,29 +32,23 @@ pub struct ConversionEngine {
 }
 
 impl ConversionEngine {
-    pub fn new(
-        files: Vec<AudioFile>,
+    /// In-place konverzija: originali su već pomereni u `Original/`, a izlazne putanje
+    /// su UNAPRED izračunate (root folder). Prima parove (pomeren `AudioFile` čiji `path`
+    /// pokazuje na `Original/`, izlazna putanja u root-u). Brisanje originala nije stvar
+    /// engine-a — njime upravlja prozor (ručno dugme ili auto po podešavanju).
+    pub fn new_in_place(
+        files_with_outputs: Vec<(AudioFile, PathBuf)>,
         profile: ConversionProfile,
-        output_dir: Option<PathBuf>,
-        _delete_originals: bool,
         cover_path: Option<PathBuf>,
         clean_foreign_tags: bool,
         preserve_prefixes: Vec<String>,
     ) -> Self {
-        let tasks = files
+        let tasks = files_with_outputs
             .into_iter()
-            .map(|audio_file| {
-                let output_path = AudioConverter::get_output_path(
-                    &audio_file,
-                    output_dir.as_deref(),
-                    profile,
-                );
-
-                ConversionTask {
-                    audio_file,
-                    output_path,
-                    status: ConversionStatus::Pending,
-                }
+            .map(|(audio_file, output_path)| ConversionTask {
+                audio_file,
+                output_path,
+                status: ConversionStatus::Pending,
             })
             .collect();
 
@@ -184,13 +178,13 @@ impl ConversionEngine {
         (success, failed)
     }
 
-    /// Returns paths of successfully converted original files
-    pub fn get_successful_original_paths(&self) -> Vec<PathBuf> {
+    /// Izlazne putanje uspešno konvertovanih fajlova (za auto-reload u listu).
+    pub fn get_successful_output_paths(&self) -> Vec<PathBuf> {
         let tasks = self.tasks.lock().unwrap();
         tasks
             .iter()
             .filter(|t| matches!(t.status, ConversionStatus::Success))
-            .map(|t| t.audio_file.path.clone())
+            .map(|t| t.output_path.clone())
             .collect()
     }
 }

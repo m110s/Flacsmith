@@ -53,6 +53,15 @@ impl FlacsmithWindow {
             }
         ));
 
+        // Delete Originals button (sidebar headerbar, levo)
+        imp.delete_originals_button.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.show_delete_originals_dialog();
+            }
+        ));
+
         // Convert button clicked
         imp.convert_button.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
@@ -418,6 +427,9 @@ impl FlacsmithWindow {
         self.update_conversion_info();
         self.update_write_tags_state();
 
+        // Prati foldere učitanih fajlova — obrisan fajl nestaje iz liste.
+        self.setup_file_monitors();
+
         // Odložena potvrda (rename/reset) — prikaži je posle "Reading…" toasta reload-a.
         if let Some(msg) = imp.pending_toast.borrow_mut().take() {
             let toast = adw::Toast::new(&msg);
@@ -428,6 +440,9 @@ impl FlacsmithWindow {
 
     fn remove_all_files(&self) {
         let imp = self.imp();
+
+        // Zaustavi praćenje foldera (lista se prazni / puni iznova).
+        imp.dir_monitors.borrow_mut().clear();
 
         // Clear audio files vector
         imp.audio_files.borrow_mut().clear();
@@ -505,32 +520,125 @@ impl FlacsmithWindow {
             None
         };
 
-        // Create conversion engine
-        let engine = ConversionEngine::new(
-            selected,
+        // ── IN-PLACE tok (jedini) ─────────────────────────────────────────────
+        // Originali se MOVE-uju u `root/Original/`, konverzija piše u prazan root,
+        // pa se konvertovani fajlovi automatski učitaju za tagovanje.
+        use std::collections::{HashMap, HashSet};
+        use std::path::Path;
+
+        let ext = selected_profile.output_extension();
+
+        // Uključeni root folderi (izabrani fajlovi mogu biti iz više foldera).
+        let mut roots: Vec<PathBuf> = Vec::new();
+        for af in &selected {
+            let parent = af.path.parent().unwrap_or(Path::new(".")).to_path_buf();
+            if !roots.contains(&parent) {
+                roots.push(parent);
+            }
+        }
+
+        // Provera: ako `Original/` već postoji u nekom root-u → prekid + toast.
+        for root in &roots {
+            if root.join("Original").exists() {
+                imp.progress_box.set_visible(false);
+                imp.convert_button.set_sensitive(true);
+                imp.remove_files_button.set_sensitive(true);
+                let toast = adw::Toast::new(
+                    "An 'Original' folder already exists — move or remove it before converting.",
+                );
+                toast.set_timeout(5);
+                imp.toast_overlay.add_toast(toast);
+                return;
+            }
+        }
+
+        // Putanje nekonvertovanih (nečekiranih) fajlova — za opcioni reload (pre move-a).
+        let selected_ids: HashSet<u64> = selected.iter().map(|f| f.id).collect();
+        let unconverted: Vec<PathBuf> = imp
+            .audio_files
+            .borrow()
+            .iter()
+            .filter(|f| !selected_ids.contains(&f.id))
+            .map(|f| f.path.clone())
+            .collect();
+
+        // Zaustavi praćenje foldera pre move-a (naš MOVE originala bi inače okinuo
+        // prune → prazan ekran usred konverzije). Reload posle konverzije ih ponovo postavlja.
+        imp.dir_monitors.borrow_mut().clear();
+
+        // Move originala u `Original/` (svaki fizički fajl jednom — CUE numere dele `path`),
+        // izračunaj izlaze i sagradi taskove sa AŽURIRANIM path-om (Original/…).
+        let mut moved: HashMap<PathBuf, PathBuf> = HashMap::new();
+        let mut tasks: Vec<(AudioFile, PathBuf)> = Vec::new();
+        let mut move_error: Option<String> = None;
+
+        'outer: for af in selected {
+            let root = af.path.parent().unwrap_or(Path::new(".")).to_path_buf();
+            let output = root.join(format!("{}.{}", af.output_stem(), ext));
+
+            let new_path = if let Some(p) = moved.get(&af.path) {
+                p.clone()
+            } else {
+                let original_dir = root.join("Original");
+                if let Err(e) = std::fs::create_dir_all(&original_dir) {
+                    move_error = Some(format!("Failed to create Original folder: {}", e));
+                    break 'outer;
+                }
+                let dest = original_dir.join(af.path.file_name().unwrap());
+                if let Err(e) = std::fs::rename(&af.path, &dest) {
+                    move_error = Some(format!("Failed to move original file: {}", e));
+                    break 'outer;
+                }
+                // Sibling `.cue` (isti stem) — pomeri uz `.flac` da reload ne re-splituje album.
+                if af.cue_track.is_some() {
+                    if let Some(stem) = af.path.file_stem() {
+                        let cue_src = root.join(format!("{}.cue", stem.to_string_lossy()));
+                        if cue_src.exists() {
+                            let _ = std::fs::rename(
+                                &cue_src,
+                                original_dir.join(cue_src.file_name().unwrap()),
+                            );
+                        }
+                    }
+                }
+                moved.insert(af.path.clone(), dest.clone());
+                dest
+            };
+
+            let mut moved_af = af;
+            moved_af.path = new_path;
+            tasks.push((moved_af, output));
+        }
+
+        if let Some(err) = move_error {
+            eprintln!("{}", err);
+            imp.progress_box.set_visible(false);
+            imp.convert_button.set_sensitive(true);
+            imp.remove_files_button.set_sensitive(true);
+            let toast = adw::Toast::new(&err);
+            toast.set_timeout(6);
+            imp.toast_overlay.add_toast(toast);
+            return;
+        }
+
+        // Zapamti stanje za monitor (reload + brisanje originala).
+        imp.pending_original_dirs
+            .replace(roots.iter().map(|r| r.join("Original")).collect());
+        imp.pending_unconverted.replace(unconverted);
+
+        let engine = ConversionEngine::new_in_place(
+            tasks,
             selected_profile,
-            settings.output_directory_path(),
-            settings.delete_originals,
             effective_cover,
             settings.clean_foreign_tags,
             settings.preserve_prefixes(),
         );
-
-        // Start conversion
         engine.start(settings.thread_count);
-
-        // Store engine reference
-        imp.conversion_engine.replace(Some(engine.clone()));
-
-        // Start progress monitoring
+        imp.conversion_engine.replace(Some(engine));
         self.monitor_conversion_progress();
     }
 
     fn monitor_conversion_progress(&self) {
-        // Load settings to check delete_originals option
-        let settings = AppSettings::load();
-        let delete_originals = settings.delete_originals;
-
         glib::timeout_add_local(
             std::time::Duration::from_millis(250),
             glib::clone!(
@@ -565,25 +673,7 @@ impl FlacsmithWindow {
                                 success_count, failed_count, elapsed
                             );
 
-                            // Delete originals if enabled and there were successful conversions
-                            if delete_originals && success_count > 0 {
-                                let paths_to_delete = engine.get_successful_original_paths();
-                                let mut deleted_count = 0;
-                                for path in &paths_to_delete {
-                                    match std::fs::remove_file(path) {
-                                        Ok(_) => {
-                                            deleted_count += 1;
-                                            println!("Deleted original: {:?}", path);
-                                        }
-                                        Err(e) => {
-                                            eprintln!("Failed to delete {:?}: {}", path, e);
-                                        }
-                                    }
-                                }
-                                if deleted_count > 0 {
-                                    println!("Deleted {} original files", deleted_count);
-                                }
-                            }
+                            let settings = AppSettings::load();
 
                             // Hide progress
                             imp.progress_box.set_visible(false);
@@ -592,6 +682,36 @@ impl FlacsmithWindow {
                             // Re-enable buttons
                             imp.convert_button.set_sensitive(true);
                             imp.remove_files_button.set_sensitive(true);
+
+                            let orig_dirs = imp.pending_original_dirs.borrow().clone();
+                            if settings.delete_originals {
+                                // Auto-briši `Original/` — ručno dugme ostaje neaktivno.
+                                for d in &orig_dirs {
+                                    if let Err(e) = std::fs::remove_dir_all(d) {
+                                        eprintln!("Failed to delete {:?}: {}", d, e);
+                                    }
+                                }
+                                imp.pending_original_dirs.borrow_mut().clear();
+                                imp.delete_originals_button.set_sensitive(false);
+                            } else {
+                                // Ručno brisanje — aktiviraj dugme u sidebar headerbaru.
+                                imp.delete_originals_button
+                                    .set_sensitive(orig_dirs.iter().any(|d| d.exists()));
+                            }
+
+                            // Auto-reload konvertovanih (+ opciono nekonvertovanih).
+                            if success_count > 0 {
+                                let mut reload = engine.get_successful_output_paths();
+                                if settings.keep_unconverted_in_list {
+                                    for p in imp.pending_unconverted.borrow().iter() {
+                                        if p.exists() {
+                                            reload.push(p.clone());
+                                        }
+                                    }
+                                }
+                                imp.pending_unconverted.borrow_mut().clear();
+                                window.reload_after_conversion(reload);
+                            }
 
                             // Show toast notifications
                             if success_count > 0 {
@@ -627,6 +747,235 @@ impl FlacsmithWindow {
                 }
             ),
         );
+    }
+
+    /// Posle in-place konverzije: očisti trenutnu listu i učitaj date (konvertovane)
+    /// fajlove za tagovanje. Dugme za brisanje originala (sidebar) ostaje netaknuto.
+    fn reload_after_conversion(&self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        self.remove_all_files();
+        self.add_files(paths);
+    }
+
+    /// (Re)postavi FileMonitor-e na sve roditeljske foldere učitanih fajlova. Kad neki
+    /// fajl nestane sa diska, red se uklanja; kad svi nestanu → povratak na empty ekran.
+    fn setup_file_monitors(&self) {
+        let imp = self.imp();
+        imp.dir_monitors.borrow_mut().clear();
+
+        // Jedinstveni roditeljski folderi učitanih fajlova.
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for af in imp.audio_files.borrow().iter() {
+            if let Some(parent) = af.path.parent() {
+                let p = parent.to_path_buf();
+                if !dirs.contains(&p) {
+                    dirs.push(p);
+                }
+            }
+        }
+
+        let mut monitors = imp.dir_monitors.borrow_mut();
+        for dir in dirs {
+            let file = gio::File::for_path(&dir);
+            match file.monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+            {
+                Ok(monitor) => {
+                    monitor.connect_changed(glib::clone!(
+                        #[weak(rename_to = window)]
+                        self,
+                        move |_m, _f, _o, event| {
+                            if matches!(
+                                event,
+                                gio::FileMonitorEvent::Deleted | gio::FileMonitorEvent::MovedOut
+                            ) {
+                                window.prune_missing_files();
+                            }
+                        }
+                    ));
+                    monitors.push(monitor);
+                }
+                Err(e) => eprintln!("Failed to monitor {:?}: {}", dir, e),
+            }
+        }
+    }
+
+    /// Ukloni iz liste sve fajlove kojih više nema na disku; ako ne ostane nijedan,
+    /// `remove_file_row` automatski vraća na empty ekran.
+    fn prune_missing_files(&self) {
+        let imp = self.imp();
+
+        // Id-jevi fajlova čija putanja više ne postoji (CUE numere dele putanju → sve nestaju).
+        let missing: std::collections::HashSet<u64> = imp
+            .audio_files
+            .borrow()
+            .iter()
+            .filter(|af| !af.path.exists())
+            .map(|af| af.id)
+            .collect();
+
+        if missing.is_empty() {
+            return;
+        }
+
+        // Skupi redove za uklanjanje pre nego što diramo listu (izbegni invalidaciju iteracije).
+        let mut to_remove: Vec<FileRow> = Vec::new();
+        let mut child = imp.file_list.first_child();
+        while let Some(row) = child {
+            if let Some(fr_widget) = row.first_child() {
+                if let Some(file_row) = fr_widget.downcast_ref::<FileRow>() {
+                    if missing.contains(&file_row.id()) {
+                        to_remove.push(file_row.clone());
+                    }
+                }
+            }
+            child = row.next_sibling();
+        }
+
+        for fr in &to_remove {
+            self.remove_file_row(fr);
+        }
+    }
+
+    /// Popup (isti obrazac kao MB preview): spisak fajlova u `Original/` folderu(ima)
+    /// koji će biti obrisani, sa Cancel/Delete dugmadima.
+    fn show_delete_originals_dialog(&self) {
+        let imp = self.imp();
+        let dirs = imp.pending_original_dirs.borrow().clone();
+        if dirs.is_empty() {
+            return;
+        }
+
+        // Skupi imena fajlova u Original/ folderima.
+        let mut entries: Vec<String> = Vec::new();
+        for d in &dirs {
+            if let Ok(rd) = std::fs::read_dir(d) {
+                for e in rd.flatten() {
+                    if e.path().is_file() {
+                        entries.push(e.file_name().to_string_lossy().to_string());
+                    }
+                }
+            }
+        }
+        entries.sort();
+
+        let dialog = adw::Dialog::new();
+        dialog.set_title("Delete Originals");
+        dialog.set_content_width(560);
+        dialog.set_content_height(600);
+
+        let tv = adw::ToolbarView::new();
+        let header = adw::HeaderBar::new();
+        header.set_show_end_title_buttons(false);
+        header.set_title_widget(Some(&adw::WindowTitle::new("Delete Originals", "")));
+        tv.add_top_bar(&header);
+
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        body.set_margin_top(16);
+        body.set_margin_bottom(16);
+        body.set_margin_start(16);
+        body.set_margin_end(16);
+
+        let heading = gtk::Label::new(Some(&format!(
+            "These {} file{} will be permanently deleted:",
+            entries.len(),
+            if entries.len() == 1 { "" } else { "s" }
+        )));
+        heading.set_halign(gtk::Align::Start);
+        heading.set_xalign(0.0);
+        heading.set_wrap(true);
+        heading.add_css_class("heading");
+        body.append(&heading);
+
+        let list = gtk::ListBox::new();
+        list.set_selection_mode(gtk::SelectionMode::None);
+        list.set_show_separators(false);
+        list.add_css_class("background");
+        for name in &entries {
+            let row = gtk::ListBoxRow::new();
+            row.set_selectable(false);
+            row.set_activatable(false);
+            let lbl = gtk::Label::new(Some(name));
+            lbl.set_halign(gtk::Align::Start);
+            lbl.set_xalign(0.0);
+            lbl.set_margin_top(6);
+            lbl.set_margin_bottom(6);
+            lbl.set_margin_start(8);
+            lbl.set_margin_end(8);
+            row.set_child(Some(&lbl));
+            list.append(&row);
+        }
+
+        let scroll = gtk::ScrolledWindow::new();
+        scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
+        scroll.set_vexpand(true);
+        scroll.set_child(Some(&list));
+
+        let frame = gtk::Frame::new(None);
+        frame.set_vexpand(true);
+        frame.add_css_class("card");
+        frame.add_css_class("view");
+        frame.set_child(Some(&scroll));
+        body.append(&frame);
+
+        tv.set_content(Some(&body));
+
+        // Donja traka: Cancel + Delete (destructive).
+        let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        bottom.set_homogeneous(true);
+        bottom.set_margin_top(12);
+        bottom.set_margin_bottom(12);
+        bottom.set_margin_start(12);
+        bottom.set_margin_end(12);
+        let cancel_btn = gtk::Button::with_label("Cancel");
+        let delete_btn = gtk::Button::with_label("Delete");
+        delete_btn.add_css_class("destructive-action");
+        bottom.append(&cancel_btn);
+        bottom.append(&delete_btn);
+        tv.add_bottom_bar(&bottom);
+
+        dialog.set_child(Some(&tv));
+
+        cancel_btn.connect_clicked(glib::clone!(
+            #[weak]
+            dialog,
+            move |_| {
+                dialog.close();
+            }
+        ));
+        delete_btn.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            #[weak]
+            dialog,
+            move |_| {
+                window.delete_original_dirs();
+                dialog.close();
+            }
+        ));
+
+        dialog.present(Some(self));
+    }
+
+    /// Obriši `Original/` folder(e) tekuće sesije i deaktiviraj dugme.
+    fn delete_original_dirs(&self) {
+        let imp = self.imp();
+        let dirs = imp.pending_original_dirs.borrow().clone();
+        let mut ok = 0;
+        for d in &dirs {
+            match std::fs::remove_dir_all(d) {
+                Ok(_) => ok += 1,
+                Err(e) => eprintln!("Failed to delete {:?}: {}", d, e),
+            }
+        }
+        imp.pending_original_dirs.borrow_mut().clear();
+        imp.delete_originals_button.set_sensitive(false);
+        if ok > 0 {
+            let toast = adw::Toast::new("Original files deleted");
+            toast.set_timeout(4);
+            imp.toast_overlay.add_toast(toast);
+        }
     }
 
     #[allow(dead_code)]

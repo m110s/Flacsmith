@@ -23,6 +23,16 @@
                 <child type="top">
                   <object class="AdwHeaderBar">
                     <property name="show-end-title-buttons">false</property>
+                    <child type="start">
+                      <object class="GtkButton" id="delete_originals_button">
+                        <property name="icon-name">user-trash-symbolic</property>
+                        <property name="tooltip-text">Delete original files</property>
+                        <property name="sensitive">false</property>
+                        <style>
+                          <class name="flat" />
+                        </style>
+                      </object>
+                    </child>
                     <child type="end">
                       <object class="GtkMenuButton">
                         <property name="icon-name">open-menu-symbolic</property>

@@ -94,6 +94,10 @@ pub struct FlacsmithWindow {
     #[template_child]
     pub remove_files_button: TemplateChild<gtk::Button>,
 
+    /// Dugme u sidebar headerbaru (levo): briše `Original/` folder(e) tekuće sesije.
+    #[template_child]
+    pub delete_originals_button: TemplateChild<gtk::Button>,
+
     #[template_child]
     pub convert_button: TemplateChild<gtk::Button>,
 
@@ -196,6 +200,14 @@ pub struct FlacsmithWindow {
     /// Poruka koju treba prikazati kao toast NAKON reload-a (rename/reset potvrda).
     pub pending_toast: RefCell<Option<String>>,
 
+    /// `Original/` folder(i) nastali poslednjom in-place konverzijom — meta dugmeta za brisanje.
+    pub pending_original_dirs: RefCell<Vec<std::path::PathBuf>>,
+    /// Putanje nekonvertovanih (nečekiranih) fajlova koji su ostali u root-u — za opcioni reload.
+    pub pending_unconverted: RefCell<Vec<std::path::PathBuf>>,
+    /// FileMonitor-i na roditeljskim folderima učitanih fajlova — uklanjaju redove
+    /// kad fajl nestane sa diska (i vraćaju na empty ekran kad svi nestanu).
+    pub dir_monitors: RefCell<Vec<gtk::gio::FileMonitor>>,
+
     // Input Info rows
     #[template_child]
     pub input_tracks_row: TemplateChild<adw::ActionRow>,
@@ -290,6 +302,7 @@ impl Default for FlacsmithWindow {
             choose_folder_button: TemplateChild::default(),
             file_list: TemplateChild::default(),
             remove_files_button: TemplateChild::default(),
+            delete_originals_button: TemplateChild::default(),
             convert_button: TemplateChild::default(),
             write_tags_button: TemplateChild::default(),
             write_tags_button_bottom: TemplateChild::default(),
@@ -333,6 +346,9 @@ impl Default for FlacsmithWindow {
             original_names: RefCell::new(Vec::new()),
             preserve_names: std::cell::Cell::new(false),
             pending_toast: RefCell::new(None),
+            pending_original_dirs: RefCell::new(Vec::new()),
+            pending_unconverted: RefCell::new(Vec::new()),
+            dir_monitors: RefCell::new(Vec::new()),
             input_tracks_row: TemplateChild::default(),
             input_duration_row: TemplateChild::default(),
             input_size_row: TemplateChild::default(),
