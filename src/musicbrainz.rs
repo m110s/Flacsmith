@@ -1,10 +1,13 @@
 //! MusicBrainz online lookup — pretraga izdanja (release) i preuzimanje track liste.
 //!
 //! Koristi javni MusicBrainz REST API (ws/2). Bez API ključa; obavezan je samo
-//! smislen `User-Agent` i poštovanje limita od ~1 zahteva/sek. Pošto su svi pozivi
-//! vođeni korisnikom (klik na Search / izbor reda), ne radimo eksplicitno čekanje.
+//! smislen `User-Agent` i poštovanje limita od ~1 zahteva/sek. Svi zahtevi idu kroz
+//! `send()`: globalni throttle (≥ 1.1 s između zahteva) + automatski ponovni pokušaj
+//! za privremene greške (503 i sl.) uz poštovanje `Retry-After`.
 
 use serde_json::Value;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const USER_AGENT: &str = "Flacsmith/0.1.0 ( https://github.com/flacsmith/flacsmith )";
 const BASE: &str = "https://musicbrainz.org/ws/2";
@@ -106,18 +109,102 @@ fn join_artist_credit(credit: &Value) -> String {
     out.trim().to_string()
 }
 
-/// GET zahtev sa obaveznim User-Agent zaglavljem; vraća telo kao string.
-fn get(url: &str) -> Result<String, String> {
-    let resp = ureq::get(url)
+/// Minimalni razmak između dva zahteva (MusicBrainz limit je ~1 zahtev/sek po IP-u).
+const MIN_INTERVAL: Duration = Duration::from_millis(1100);
+/// Ukupan broj pokušaja za privremene greške (503/502/504/429, mrežne greške).
+const MAX_ATTEMPTS: usize = 4;
+/// Pauze pre 2., 3. i 4. pokušaja (ako server ne pošalje `Retry-After`).
+const BACKOFF: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+/// Gornja granica za `Retry-After` — da UI ne čeka predugo.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);
+/// Timeout jednog HTTP zahteva.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Trenutak poslednjeg zahteva (deljeno između pretrage i preview-a).
+static LAST_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Sačekaj ako je prethodni zahtev bio pre manje od `MIN_INTERVAL`.
+/// Poziva se uvek iz pozadinskog threada, pa je `sleep` bezbedan.
+fn throttle() {
+    let mut last = LAST_REQUEST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = *last {
+        let elapsed = t.elapsed();
+        if elapsed < MIN_INTERVAL {
+            std::thread::sleep(MIN_INTERVAL - elapsed);
+        }
+    }
+    *last = Some(Instant::now());
+}
+
+/// Privremene HTTP greške — MusicBrainz vraća 503 kad je preopterećen ili kad
+/// ograniči IP zbog prečestih zahteva; posle kratke pauze zahtev obično prođe.
+fn is_retryable(code: u16) -> bool {
+    matches!(code, 429 | 502 | 503 | 504)
+}
+
+/// Novi GET zahtev sa obaveznim User-Agent zaglavljem i timeout-om.
+fn request(url: &str) -> ureq::Request {
+    ureq::get(url)
         .set("User-Agent", USER_AGENT)
         .set("Accept", "application/json")
-        .call()
-        .map_err(|e| match e {
-            ureq::Error::Status(code, _) => format!("Server returned HTTP {}", code),
-            ureq::Error::Transport(t) => format!("Network error: {}", t),
-        })?;
-    resp.into_string()
-        .map_err(|e| format!("Failed to read response: {}", e))
+        .timeout(REQUEST_TIMEOUT)
+}
+
+/// Pošalji zahtev uz throttle i automatski ponovni pokušaj za privremene greške;
+/// vraća telo kao string.
+fn send(req: ureq::Request) -> Result<String, String> {
+    let mut attempt = 0;
+    loop {
+        throttle();
+        let wait = match req.clone().call() {
+            Ok(resp) => {
+                return resp
+                    .into_string()
+                    .map_err(|e| format!("Failed to read response: {}", e));
+            }
+            Err(ureq::Error::Status(code, resp)) => {
+                if !is_retryable(code) || attempt + 1 >= MAX_ATTEMPTS {
+                    return Err(if is_retryable(code) {
+                        format!(
+                            "MusicBrainz is busy (HTTP {}), please try again in a moment",
+                            code
+                        )
+                    } else {
+                        format!("Server returned HTTP {}", code)
+                    });
+                }
+                let retry_after = resp
+                    .header("Retry-After")
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .map(Duration::from_secs);
+                retry_after
+                    .unwrap_or(BACKOFF[attempt.min(BACKOFF.len() - 1)])
+                    .min(MAX_RETRY_AFTER)
+            }
+            Err(ureq::Error::Transport(t)) => {
+                if attempt + 1 >= MAX_ATTEMPTS {
+                    return Err(format!("Network error: {}", t));
+                }
+                BACKOFF[attempt.min(BACKOFF.len() - 1)]
+            }
+        };
+        eprintln!(
+            "MusicBrainz: attempt {} failed, retrying in {:?}",
+            attempt + 1,
+            wait
+        );
+        std::thread::sleep(wait);
+        attempt += 1;
+    }
+}
+
+/// GET zahtev ka gotovom URL-u; vraća telo kao string.
+fn get(url: &str) -> Result<String, String> {
+    send(request(url))
 }
 
 /// Pretraga izdanja po albumu + (opciono) izvođaču. Vraća do `limit` rezultata.
@@ -135,20 +222,12 @@ pub fn search_releases(album: &str, artist: &str, limit: u32) -> Result<Vec<MbRe
     }
 
     let url = format!("{}/release/", BASE);
-    let resp = ureq::get(&url)
-        .set("User-Agent", USER_AGENT)
-        .set("Accept", "application/json")
-        .query("query", &query)
-        .query("fmt", "json")
-        .query("limit", &limit.to_string())
-        .call()
-        .map_err(|e| match e {
-            ureq::Error::Status(code, _) => format!("Server returned HTTP {}", code),
-            ureq::Error::Transport(t) => format!("Network error: {}", t),
-        })?;
-    let body = resp
-        .into_string()
-        .map_err(|e| format!("Failed to read response: {}", e))?;
+    let body = send(
+        request(&url)
+            .query("query", &query)
+            .query("fmt", "json")
+            .query("limit", &limit.to_string()),
+    )?;
 
     let v: Value = serde_json::from_str(&body).map_err(|e| format!("Bad response: {}", e))?;
     let releases = v
@@ -303,4 +382,49 @@ pub fn fetch_release(mbid: &str) -> Result<MbReleaseDetail, String> {
         tracks,
         disc_count,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    /// Lokalni server: odgovara redom zadatim statusima (jedan po konekciji).
+    fn serve(statuses: Vec<u16>) -> (String, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let h = std::thread::spawn(move || {
+            for code in statuses {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 2048];
+                let _ = s.read(&mut buf);
+                let body = if code == 200 { "{\"ok\":true}" } else { "busy" };
+                let extra = if code == 503 { "Retry-After: 1\r\n" } else { "" };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {} X\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    code,
+                    extra,
+                    body.len(),
+                    body
+                );
+            }
+        });
+        (url, h)
+    }
+
+    #[test]
+    fn retries_503_then_succeeds() {
+        let (url, h) = serve(vec![503, 503, 200]);
+        assert_eq!(get(&url).unwrap(), "{\"ok\":true}");
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn does_not_retry_404() {
+        let (url, h) = serve(vec![404]);
+        assert_eq!(get(&url).unwrap_err(), "Server returned HTTP 404");
+        h.join().unwrap();
+    }
 }
