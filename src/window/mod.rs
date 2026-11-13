@@ -2634,6 +2634,21 @@ impl FlacsmithWindow {
             // Album-level → svi.
             for f in files.iter_mut() {
                 f.album = album.clone();
+                // Ne-VA album: izvođač numere prati izvođača albuma (prazan, stari
+                // album artist ili ista osoba drugačije napisana). Inače bi ARTIST tag
+                // zadržao staru vrednost, a plejeri prikazuju baš ARTIST.
+                if !compilation
+                    && crate::models::audio_file::track_artist_follows_album(
+                        f.artist.as_deref(),
+                        f.album_artist.as_deref(),
+                        album_artist.as_deref(),
+                    )
+                {
+                    f.artist = album_artist.clone();
+                    if let Some(ct) = f.cue_track.as_mut() {
+                        ct.performer = album_artist.clone();
+                    }
+                }
                 f.album_artist = album_artist.clone();
                 f.year = year.clone();
                 f.genre = genre.clone();
@@ -3217,6 +3232,42 @@ impl FlacsmithWindow {
                         any = true;
                     }
                 }
+                // Numera iz MB izdanja (po broju numere + disku ako je poznat).
+                let mb_track = f.track_number.and_then(|tn| {
+                    detail.tracks.iter().find(|t| {
+                        t.position == tn && f.disc_number.map(|d| d == t.disc).unwrap_or(true)
+                    })
+                });
+
+                // Izvođač numere (ARTIST — ono što plejeri prikazuju). Uparena numera
+                // dobija MB izvođača numere (fallback: izvođač izdanja); neuparena samo
+                // ako je prazna / prati izvođača albuma (ne-VA) — vidi
+                // `track_artist_follows_album`. Mora pre izmene album_artist-a.
+                if !only_empty || is_empty(&f.artist) {
+                    let target = match mb_track {
+                        Some(t) => Some(t.artist.clone().unwrap_or_else(|| album_artist.clone())),
+                        None if !f.compilation
+                            && crate::models::audio_file::track_artist_follows_album(
+                                f.artist.as_deref(),
+                                f.album_artist.as_deref(),
+                                Some(album_artist.as_str()),
+                            ) =>
+                        {
+                            Some(album_artist.clone())
+                        }
+                        None => None,
+                    };
+                    if let Some(a) = target.filter(|a| !a.trim().is_empty()) {
+                        if f.artist.as_deref() != Some(a.as_str()) {
+                            f.artist = Some(a.clone());
+                            if let Some(ct) = f.cue_track.as_mut() {
+                                ct.performer = Some(a);
+                            }
+                            any = true;
+                        }
+                    }
+                }
+
                 if !only_empty || is_empty(&f.album_artist) {
                     if f.album_artist.as_deref() != Some(album_artist.as_str()) {
                         f.album_artist = Some(album_artist.clone());
@@ -3242,19 +3293,14 @@ impl FlacsmithWindow {
 
                 // Naslovi: poklopi po broju numere (+ disku ako je poznat).
                 if set_titles {
-                    if let Some(tn) = f.track_number {
-                        let mb = detail.tracks.iter().find(|t| {
-                            t.position == tn && f.disc_number.map(|d| d == t.disc).unwrap_or(true)
-                        });
-                        if let Some(mb) = mb {
-                            if (!only_empty || is_empty(&f.title)) && !mb.title.is_empty() {
-                                if f.title.as_deref() != Some(mb.title.as_str()) {
-                                    f.title = Some(mb.title.clone());
-                                    if let Some(ct) = f.cue_track.as_mut() {
-                                        ct.title = mb.title.clone();
-                                    }
-                                    any = true;
+                    if let Some(mb) = mb_track {
+                        if (!only_empty || is_empty(&f.title)) && !mb.title.is_empty() {
+                            if f.title.as_deref() != Some(mb.title.as_str()) {
+                                f.title = Some(mb.title.clone());
+                                if let Some(ct) = f.cue_track.as_mut() {
+                                    ct.title = mb.title.clone();
                                 }
+                                any = true;
                             }
                         }
                     }

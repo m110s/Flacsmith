@@ -441,6 +441,53 @@ pub const AUDIO_EXTENSIONS: &[&str] = &[
     "wave", "aiff", "aif", "aifc", "ape", "wv",
 ];
 
+/// Normalizuje ime izvođača za poređenje: mala slova, bez dijakritika i
+/// interpunkcije, "dj"/"đ" → "d". Tako su "Đorđe Balašević", "Djordje Balasevic"
+/// i "Dorde Balasevic" isti izvođač.
+pub fn fold_artist_name(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars().flat_map(|c| c.to_lowercase()) {
+        let mapped = match ch {
+            'č' | 'ć' | 'ç' => 'c',
+            'š' => 's',
+            'ž' => 'z',
+            'đ' => 'd',
+            'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ý' => 'y',
+            'ñ' => 'n',
+            c => c,
+        };
+        if mapped.is_alphanumeric() {
+            out.push(mapped);
+        }
+    }
+    out.replace("dj", "d")
+}
+
+/// Da li izvođač numere (ne-VA album) treba da prati izvođača albuma kad se on
+/// promeni sa `old_album_artist` na `new_album_artist`: `true` ako je prazan,
+/// jednak starom izvođaču albuma, ili je to isti izvođač drugačije napisan.
+/// Numere sa stvarno drugačijim izvođačem ("X feat. Y") se ne diraju.
+pub fn track_artist_follows_album(
+    track_artist: Option<&str>,
+    old_album_artist: Option<&str>,
+    new_album_artist: Option<&str>,
+) -> bool {
+    let ta = match track_artist.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(a) => a,
+        None => return true,
+    };
+    let ta_fold = fold_artist_name(ta);
+    [old_album_artist, new_album_artist]
+        .into_iter()
+        .flatten()
+        .any(|aa| aa.trim() == ta || (!ta_fold.is_empty() && fold_artist_name(aa) == ta_fold))
+}
+
 /// `true` ako je ekstenzija (bez tačke, lowercase) podržan audio format.
 pub fn is_audio_ext(ext: &str) -> bool {
     AUDIO_EXTENSIONS.contains(&ext)
@@ -483,4 +530,33 @@ fn sanitize_filename(name: &str) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folds_serbian_artist_spellings() {
+        let a = fold_artist_name("Đorđe Balašević");
+        assert_eq!(a, fold_artist_name("Djordje Balasevic"));
+        assert_eq!(a, fold_artist_name("Dorde Balasevic"));
+        assert_eq!(a, fold_artist_name("ĐORĐE BALAŠEVIĆ"));
+        assert_ne!(a, fold_artist_name("Bajaga"));
+    }
+
+    #[test]
+    fn track_artist_follow_rules() {
+        let new = Some("Đorđe Balašević");
+        // prazan → prati
+        assert!(track_artist_follows_album(None, None, new));
+        assert!(track_artist_follows_album(Some("  "), None, new));
+        // isti izvođač drugačije napisan → prati
+        assert!(track_artist_follows_album(Some("Djordje Balasevic"), None, new));
+        // jednak starom izvođaču albuma (preimenovanje) → prati
+        assert!(track_artist_follows_album(Some("Old Name"), Some("Old Name"), Some("New Name")));
+        // drugi izvođač / gostovanje → ne dira se
+        assert!(!track_artist_follows_album(Some("Đorđe Balašević feat. Bajaga"), None, new));
+        assert!(!track_artist_follows_album(Some("Bajaga"), Some("Đorđe Balašević"), new));
+    }
 }
