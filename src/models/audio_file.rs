@@ -144,16 +144,13 @@ impl AudioFile {
                 Vec::new()
             }
             Some(e) if is_audio_ext(e) => {
-                // Tražimo sibling CUE (album.flac → album.cue). Samo single-file CUE
-                // se automatski širi; multi-disc CUE korisnik dodaje direktno (.cue).
-                if let Some(cue_path) = cue_sheet::find_cue_for_flac(&path) {
-                    if let Some(sheet) = CueSheet::from_path(&cue_path) {
-                        if sheet.is_single_file() {
-                            let tracks = Self::expand_cue(&cue_path, &sheet, Some(&path));
-                            if !tracks.is_empty() {
-                                return tracks;
-                            }
-                        }
+                // Tražimo single-file CUE za ovaj fajl: sibling istog imena, bilo koji
+                // .cue u istom folderu ili podfolderu (npr. `cue/`) čiji FILE pokazuje
+                // na ovaj fajl. Multi-disc CUE korisnik dodaje direktno (.cue).
+                if let Some((cue_path, sheet)) = cue_sheet::find_cue_for_audio(&path) {
+                    let tracks = Self::expand_cue(&cue_path, &sheet, Some(&path));
+                    if !tracks.is_empty() {
+                        return tracks;
                     }
                 }
                 Self::new(path).into_iter().collect()
@@ -222,6 +219,7 @@ impl AudioFile {
 
             let mut cue_track = track.clone();
             cue_track.end_ms = end_ms;
+            cue_track.cue_path = Some(cue_path.to_path_buf());
 
             let filename = source
                 .file_name()

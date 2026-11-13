@@ -589,15 +589,13 @@ impl FlacsmithWindow {
                     move_error = Some(format!("Failed to move original file: {}", e));
                     break 'outer;
                 }
-                // Sibling `.cue` (isti stem) — pomeri uz `.flac` da reload ne re-splituje album.
-                if af.cue_track.is_some() {
-                    if let Some(stem) = af.path.file_stem() {
-                        let cue_src = root.join(format!("{}.cue", stem.to_string_lossy()));
-                        if cue_src.exists() {
-                            let _ = std::fs::rename(
-                                &cue_src,
-                                original_dir.join(cue_src.file_name().unwrap()),
-                            );
+                // `.cue` iz kog je album razdvojen (pored fajla ili u podfolderu, npr.
+                // `cue/`) — pomeri ga uz original da `Original/` bude kompletan i da
+                // reload ne re-splituje album. Multi-file CUE se pomera samo jednom.
+                if let Some(cue_src) = af.cue_track.as_ref().and_then(|t| t.cue_path.clone()) {
+                    if cue_src.is_file() {
+                        if let Some(name) = cue_src.file_name() {
+                            let _ = std::fs::rename(&cue_src, original_dir.join(name));
                         }
                     }
                 }
