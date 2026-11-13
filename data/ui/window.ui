@@ -49,28 +49,21 @@
                     <property name="orientation">vertical</property>
                     <property name="spacing">0</property>
 
-                    <!-- Tab Switcher (kopirano iz gsubtitler dizajna) -->
+                    <!-- Tab Switcher: standardni AdwInlineViewSwitcher (AdwToggleGroup
+                         vezan za AdwViewStack); visina podešena u style.css -->
                     <child>
-                      <object class="GtkBox">
-                        <property name="orientation">horizontal</property>
+                      <object class="AdwInlineViewSwitcher" id="sidebar_view_switcher">
+                        <property name="stack">sidebar_view_stack</property>
+                        <property name="display-mode">both</property>
+                        <property name="homogeneous">true</property>
                         <property name="hexpand">true</property>
                         <property name="margin-top">12</property>
                         <property name="margin-bottom">8</property>
                         <property name="margin-start">12</property>
                         <property name="margin-end">12</property>
                         <style>
-                          <class name="card" />
-                          <class name="tabs-background" />
+                          <class name="sidebar-switcher" />
                         </style>
-                        <child>
-                          <object class="AdwViewSwitcher" id="sidebar_view_switcher">
-                            <property name="stack">sidebar_view_stack</property>
-                            <property name="policy">wide</property>
-                            <property name="hexpand">true</property>
-                            <property name="margin-start">4</property>
-                            <property name="margin-end">4</property>
-                          </object>
-                        </child>
                       </object>
                     </child>
 

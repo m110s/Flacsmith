@@ -115,15 +115,10 @@
     transition: opacity 200ms ease;
 }
 
-/* Sidebar tab switcher (kopirano iz gsubtitler dizajna) */
-.tabs-background {
-    background: @card_bg_color;
-    border-radius: 8px;
-    padding: 8px;
-}
-
-#sidebar_view_switcher button {
-    padding: 6px 16px;
+/* Sidebar tab switcher — standardni AdwInlineViewSwitcher (toggle-group), samo
+   viši od default-a (34px): 40px = 2 × 3px padding grupe + 34px. */
+.sidebar-switcher toggle-group > toggle {
+    min-height: 34px;
 }
 
 /* Diskretno "Close" dugme u editor headeru (crveni tekst, flat) */
