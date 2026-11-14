@@ -31,71 +31,34 @@ impl PreferencesWindow {
 
         let color_scheme = Rc::new(Cell::new(settings.color_scheme));
 
-        // Theme selector row
-        let theme_row = adw::ActionRow::new();
-
-        let toggle_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        toggle_box.set_margin_top(8);
-        toggle_box.set_margin_bottom(8);
-        toggle_box.set_margin_start(8);
-        toggle_box.set_margin_end(8);
-        toggle_box.set_halign(gtk::Align::Fill);
-        toggle_box.set_homogeneous(true);
-
-        let light_button = gtk::ToggleButton::with_label("Light");
-        let auto_button = gtk::ToggleButton::with_label("Auto");
-        let dark_button = gtk::ToggleButton::with_label("Dark");
-
-        light_button.add_css_class("flat");
-        auto_button.add_css_class("flat");
-        dark_button.add_css_class("flat");
-
-        light_button.set_hexpand(true);
-        auto_button.set_hexpand(true);
-        dark_button.set_hexpand(true);
-
-        // Link buttons as a group
-        auto_button.set_group(Some(&light_button));
-        dark_button.set_group(Some(&light_button));
-
-        // Set initial state
-        match settings.color_scheme {
-            ColorScheme::Light => light_button.set_active(true),
-            ColorScheme::Auto => auto_button.set_active(true),
-            ColorScheme::Dark => dark_button.set_active(true),
+        // Theme: AdwToggleGroup (Light / Auto / Dark) — standardna kontrola direktno u
+        // grupi (bez kartice), 40px grupa sa 34px toggle-ovima (.theme-toggle-group
+        // u style.css) — isto kao u gsubtitler-u i mkv-processor-u.
+        let theme_group = adw::ToggleGroup::builder()
+            .homogeneous(true)
+            .hexpand(true)
+            .build();
+        theme_group.add_css_class("theme-toggle-group");
+        for (name, label) in [("light", "Light"), ("auto", "Auto"), ("dark", "Dark")] {
+            theme_group.add(adw::Toggle::builder().name(name).label(label).build());
         }
-
-        toggle_box.append(&light_button);
-        toggle_box.append(&auto_button);
-        toggle_box.append(&dark_button);
-
-        // Connect signals
-        let color_scheme_light = color_scheme.clone();
-        light_button.connect_toggled(move |btn| {
-            if btn.is_active() {
-                color_scheme_light.set(ColorScheme::Light);
-                apply_color_scheme(ColorScheme::Light);
-            }
+        theme_group.set_active_name(Some(match settings.color_scheme {
+            ColorScheme::Light => "light",
+            ColorScheme::Auto => "auto",
+            ColorScheme::Dark => "dark",
+        }));
+        let color_scheme_c = color_scheme.clone();
+        theme_group.connect_active_name_notify(move |g| {
+            let scheme = match g.active_name().as_deref() {
+                Some("light") => ColorScheme::Light,
+                Some("dark") => ColorScheme::Dark,
+                _ => ColorScheme::Auto,
+            };
+            color_scheme_c.set(scheme);
+            apply_color_scheme(scheme);
         });
 
-        let color_scheme_auto = color_scheme.clone();
-        auto_button.connect_toggled(move |btn| {
-            if btn.is_active() {
-                color_scheme_auto.set(ColorScheme::Auto);
-                apply_color_scheme(ColorScheme::Auto);
-            }
-        });
-
-        let color_scheme_dark = color_scheme.clone();
-        dark_button.connect_toggled(move |btn| {
-            if btn.is_active() {
-                color_scheme_dark.set(ColorScheme::Dark);
-                apply_color_scheme(ColorScheme::Dark);
-            }
-        });
-
-        theme_row.set_child(Some(&toggle_box));
-        appearance_group.add(&theme_row);
+        appearance_group.add(&theme_group);
         page.add(&appearance_group);
 
         // Processing Settings Group

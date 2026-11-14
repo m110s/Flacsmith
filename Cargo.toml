@@ -12,7 +12,7 @@ categories = ["multimedia::audio"]
 
 [dependencies]
 gtk = { version = "0.10", package = "gtk4" }
-libadwaita = { version = "0.8", package = "libadwaita", features = ["v1_6"] }
+libadwaita = { version = "0.8", package = "libadwaita", features = ["v1_7"] }
 glib = "0.21"
 metaflac = "0.2"
 lofty = "0.22"

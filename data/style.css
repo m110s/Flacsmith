@@ -121,6 +121,11 @@
     min-height: 34px;
 }
 
+/* Preferences > Appearance: Light/Auto/Dark AdwToggleGroup, ista mera (40px grupa, 34px toggle). */
+toggle-group.theme-toggle-group > toggle {
+    min-height: 34px;
+}
+
 /* Diskretno "Close" dugme u editor headeru (crveni tekst, flat) */
 .close-edit-btn {
     color: @error_color;
