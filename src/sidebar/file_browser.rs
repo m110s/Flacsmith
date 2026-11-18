@@ -2,20 +2,18 @@
 //! Files tab: lista foldera, pesama, CUE sheet-ova i slika (kopija iz
 //! mkv-processor-a, prilagođena flacsmith-u — kod se namerno NE deli).
 //!
-//! Miš (bez Ctrl/Shift):
-//! - klik na folder → otvori folder (".." → gore)
-//! - klik na pesmu / CUE → dodaj u listu
-//! - klik na stavku koja je deo višestruke selekcije → dodaj SVE izabrane
+//! Klasičan rad mišem (ListView): klik bira, dvoklik izvršava.
+//! - dvoklik / Enter na folder → otvori folder (".." → gore)
+//! - dvoklik / Enter na pesmu ili CUE → dodaj u listu
+//! - dvoklik / Enter na stavku višestruke selekcije → dodaj SVE izabrane
 //!   (folderi se dodaju rekurzivno)
-//! - dvoklik na sliku → postavi kao omot
-//! - Ctrl/Shift+klik samo menjaju selekciju (ListView), Ctrl+A bira sve
+//! - dvoklik / Enter na sliku → postavi kao omot
+//! - Ctrl/Shift+klik menjaju selekciju, Ctrl+A bira sve
 //!
-//! Klik obrađuje naš gesture na redu (Capture faza, *claim*), pa ListView ne
-//! dobija klik: nema aktivacije na dvoklik (drugi klik dvoklika bi inače
-//! otvorio folder ispod kursora u NOVOM folderu). Iz istog razloga se posle
-//! otvaranja foldera klikom sledeći klik ignoriše tokom double-click vremena.
-//!
-//! Tastatura: Enter = isto kao klik (više izabranih → dodaj sve).
+//! Prvi klik dvoklika u ListView-u svede višestruku selekciju na jednu
+//! stavku pre aktivacije. Zato gesture reda (samo posmatra, ne claim-uje)
+//! pri pritisku na stavku višestruke selekcije zapamti izabrane putanje, a
+//! aktivacija u double-click vremenu koristi zapamćen skup.
 //!
 //! Sve ostale operacije su `gio` akcije u grupi `fb` (instalirana na
 //! ScrolledWindow-u): kontekst meni i prečice pozivaju ISTE akcije.
@@ -23,7 +21,7 @@
 //!
 //! | Akcija          | Prečica                                 |
 //! |-----------------|-----------------------------------------|
-//! | Open / Add      | klik / Enter                            |
+//! | Open / Add      | dvoklik / Enter                         |
 //! | Cut/Copy/Paste  | Ctrl+X / Ctrl+C / Ctrl+V                |
 //! | Select all      | Ctrl+A (ugrađeno u ListView)            |
 //! | Rename          | F2 (samo jedna stavka)                  |
@@ -107,12 +105,9 @@ pub struct FileBrowser {
     reload_version: Cell<u32>,
     /// Desni klik je pogodio red (postavlja gesture reda, čita gesture liste)
     row_hit: Cell<bool>,
-    /// Pritisak levog tastera je bio na stavci višestruke selekcije
-    press_multi: Cell<bool>,
-    /// Ovaj pritisak se ignoriše (drugi klik dvoklika posle otvaranja foldera)
-    ignore_release: Cell<bool>,
-    /// Kada je klik poslednji put otvorio folder
-    last_click_nav: Cell<Option<Instant>>,
+    /// Višestruka selekcija u trenutku pritiska na jednu od njenih stavki
+    /// (dvoklik na nju dodaje sve — vidi opis modula)
+    multi_press: RefCell<Option<(Vec<PathBuf>, Instant)>>,
     /// Fajlovi koji su već u listi (oznaka ✓)
     loaded: RefCell<HashSet<PathBuf>>,
     rows: RefCell<Vec<RowRef>>,
@@ -164,9 +159,7 @@ impl FileBrowser {
             monitor: RefCell::new(None),
             reload_version: Cell::new(0),
             row_hit: Cell::new(false),
-            press_multi: Cell::new(false),
-            ignore_release: Cell::new(false),
-            last_click_nav: Cell::new(None),
+            multi_press: RefCell::new(None),
             loaded: RefCell::new(HashSet::new()),
             rows: RefCell::new(Vec::new()),
             toast_overlay: toast_overlay.clone(),
@@ -517,52 +510,6 @@ impl FileBrowser {
         }
     }
 
-    // ── Klik mišem (vidi opis modula) ─────────────────────────────────────
-
-    fn double_click_time() -> Duration {
-        let ms = gtk::Settings::default().map(|s| s.gtk_double_click_time()).unwrap_or(400);
-        Duration::from_millis(ms.max(0) as u64)
-    }
-
-    fn row_pressed(&self, pos: u32, n_press: i32) {
-        self.ignore_release.set(false);
-        if n_press == 1 {
-            // Drugi klik dvoklika pao je u NOVI folder (otvoren prvim klikom)
-            let recent_nav = self
-                .last_click_nav
-                .get()
-                .is_some_and(|t| t.elapsed() < Self::double_click_time());
-            if recent_nav {
-                self.ignore_release.set(true);
-                return;
-            }
-            let multi = self.selection.is_selected(pos) && self.selected_entries().len() > 1;
-            self.press_multi.set(multi);
-            if !multi {
-                self.selection.select_item(pos, true);
-            }
-        }
-        self.list_view.scroll_to(pos, ListScrollFlags::FOCUS, None);
-    }
-
-    fn row_released(self: &Rc<Self>, pos: u32, n_press: i32) {
-        if self.ignore_release.replace(false) {
-            return;
-        }
-        let Some(entry) = self.entry_at(pos) else { return };
-        let path = PathBuf::from(entry.full_path());
-        match n_press {
-            1 if self.press_multi.get() => self.emit_add(self.selected_addable()),
-            1 if entry.is_directory() => {
-                self.last_click_nav.set(Some(Instant::now()));
-                self.open_entry(&entry);
-            }
-            1 if entry.kind().is_addable() => self.emit_add(vec![path]),
-            2 if entry.kind() == FileKind::Image => self.emit_cover(path),
-            _ => {}
-        }
-    }
-
     // ── Akcije ─────────────────────────────────────────────────────────────
 
     fn setup_actions(self: &Rc<Self>) {
@@ -658,17 +605,56 @@ impl FileBrowser {
         self.list_view.add_controller(controller);
     }
 
-    /// Enter (miš ne stiže do ListView-a — vidi `row_pressed`)
+    /// Dvoklik / Enter. Na stavci višestruke selekcije → dodaj sve izabrane.
     fn setup_activation(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.list_view.connect_activate(move |_, position| {
             let Some(b) = weak.upgrade() else { return };
+            let Some(entry) = b.entry_at(position) else { return };
+
+            // Dvoklik: selekcija zapamćena pri prvom pritisku
+            if let Some(paths) = b.take_multi_press(Path::new(&entry.full_path())) {
+                b.restore_selection(&paths);
+                let addable = paths
+                    .into_iter()
+                    .filter(|p| p.is_dir() || FileKind::of(p).is_addable())
+                    .collect();
+                b.emit_add(addable);
+                return;
+            }
+            // Enter: selekcija je netaknuta
             if b.selection.is_selected(position) && b.selected_entries().len() > 1 {
                 b.emit_add(b.selected_addable());
-            } else if let Some(entry) = b.entry_at(position) {
+            } else {
                 b.open_entry(&entry);
             }
         });
+    }
+
+    /// Pritisak (bez Ctrl/Shift) na stavku višestruke selekcije — zapamti skup
+    fn note_press(&self, pos: u32) {
+        let multi = self.selection.is_selected(pos) && self.selected_entries().len() > 1;
+        *self.multi_press.borrow_mut() = multi.then(|| (self.selected_paths(), Instant::now()));
+    }
+
+    /// Zapamćen skup, ako je svež i sadrži aktiviranu stavku
+    fn take_multi_press(&self, activated: &Path) -> Option<Vec<PathBuf>> {
+        let (paths, at) = self.multi_press.borrow_mut().take()?;
+        let ms = gtk::Settings::default().map(|s| s.gtk_double_click_time()).unwrap_or(400);
+        let fresh = at.elapsed() < Duration::from_millis(ms.max(0) as u64 + 200);
+        (fresh && paths.iter().any(|p| p == activated)).then_some(paths)
+    }
+
+    /// Vrati selekciju koju je prvi klik dvoklika sveo na jednu stavku
+    fn restore_selection(&self, paths: &[PathBuf]) {
+        let selected = gtk::Bitset::new_empty();
+        for p in paths {
+            if let Some(pos) = self.position_of_path(p) {
+                selected.add(pos);
+            }
+        }
+        let n = self.list_store.n_items();
+        self.selection.set_selection(&selected, &gtk::Bitset::new_range(0, n));
     }
 
     /// Folder → otvori; pesma / CUE → dodaj u listu; slika → omot
@@ -1315,38 +1301,29 @@ fn build_factory(browser: Weak<FileBrowser>) -> gtk::SignalListItemFactory {
         list_item.set_child(Some(&hbox));
         b.rows.borrow_mut().push(RowRef { mark: mark.downgrade(), path: Rc::new(RefCell::new(PathBuf::new())) });
 
-        // Levi klik — vidi opis modula. Ctrl/Shift ostaju ListView-u (selekcija).
-        let click = gtk::GestureClick::new();
-        click.set_button(gdk::BUTTON_PRIMARY);
-        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        // Levi pritisak: samo posmatra (ne claim-uje) — pamti višestruku
+        // selekciju pre nego što je ListView svede na jednu stavku
+        let press = gtk::GestureClick::new();
+        press.set_button(gdk::BUTTON_PRIMARY);
+        press.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak_item = list_item.downgrade();
         let weak_b = weak_setup.clone();
-        click.connect_pressed(move |g, n_press, _, _| {
-            let modifiers = g.current_event_state();
-            if modifiers.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK) {
+        press.connect_pressed(move |g, n_press, _, _| {
+            if n_press != 1 {
                 return;
             }
             let (Some(item), Some(b)) = (weak_item.upgrade(), weak_b.upgrade()) else { return };
-            let pos = item.position();
-            if pos == gtk::INVALID_LIST_POSITION {
+            let mods = g.current_event_state();
+            if mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK) {
+                b.multi_press.replace(None);
                 return;
             }
-            g.set_state(gtk::EventSequenceState::Claimed);
-            b.row_pressed(pos, n_press);
-        });
-        let weak_item = list_item.downgrade();
-        let weak_b = weak_setup.clone();
-        click.connect_released(move |g, n_press, _, _| {
-            if g.current_event_state().intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK) {
-                return;
-            }
-            let (Some(item), Some(b)) = (weak_item.upgrade(), weak_b.upgrade()) else { return };
             let pos = item.position();
             if pos != gtk::INVALID_LIST_POSITION {
-                b.row_released(pos, n_press);
+                b.note_press(pos);
             }
         });
-        hbox.add_controller(click.clone());
+        hbox.add_controller(press);
 
         // Desni klik: red ispod kursora postaje selekcija — osim ako je već
         // deo selekcije (onda meni radi nad svim izabranim, kao u Nautilusu)
@@ -1400,9 +1377,7 @@ fn build_factory(browser: Weak<FileBrowser>) -> gtk::SignalListItemFactory {
                 gdk::ContentProvider::for_value(&file.to_value()),
             ]))
         });
-        hbox.add_controller(drag.clone());
-        // Ista grupa: naš claim na pritisak ne sme da odbije (deny) prevlačenje
-        click.group_with(&drag);
+        hbox.add_controller(drag);
     });
 
     factory.connect_bind(move |_, obj| {
@@ -1438,7 +1413,7 @@ fn build_factory(browser: Weak<FileBrowser>) -> gtk::SignalListItemFactory {
             Some(name.clone())
         } else {
             let hint = match entry.kind() {
-                FileKind::Audio | FileKind::Cue => "Click to add to the list",
+                FileKind::Audio | FileKind::Cue => "Double-click to add to the list",
                 FileKind::Image => "Double-click to use as cover",
                 FileKind::Other => "",
             };
