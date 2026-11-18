@@ -488,6 +488,28 @@ pub fn track_artist_follows_album(
         .any(|aa| aa.trim() == ta || (!ta_fold.is_empty() && fold_artist_name(aa) == ta_fold))
 }
 
+/// Folder albuma kome fajl pripada: roditeljski folder, a za podfolder diska
+/// (`CD1`, `Disc 2`, `disk_3`) ili CUE podfolder (`cue`) — folder iznad.
+/// Služi da se odluči da li novo dodavanje pripada albumu koji je već u listi.
+pub fn album_key(path: &std::path::Path) -> std::path::PathBuf {
+    let dir = path.parent().unwrap_or(path);
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let is_sub = name == "cue" || {
+        let rest = ["cd", "disc", "disk"]
+            .iter()
+            .find_map(|p| name.strip_prefix(p))
+            .map(|r| r.trim_start_matches([' ', '_', '-', '.']));
+        rest.is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_digit()))
+    };
+    match (is_sub, dir.parent()) {
+        (true, Some(up)) => up.to_path_buf(),
+        _ => dir.to_path_buf(),
+    }
+}
+
 /// `true` ako je ekstenzija (bez tačke, lowercase) podržan audio format.
 pub fn is_audio_ext(ext: &str) -> bool {
     AUDIO_EXTENSIONS.contains(&ext)
@@ -530,6 +552,25 @@ fn sanitize_filename(name: &str) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+#[cfg(test)]
+mod album_key_tests {
+    use super::album_key;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn disc_and_cue_subfolders_belong_to_album() {
+        let a = PathBuf::from("/m/Artist - Album");
+        assert_eq!(album_key(Path::new("/m/Artist - Album/01.flac")), a);
+        assert_eq!(album_key(Path::new("/m/Artist - Album/CD1/01.flac")), a);
+        assert_eq!(album_key(Path::new("/m/Artist - Album/Disc 2/01.flac")), a);
+        assert_eq!(album_key(Path::new("/m/Artist - Album/disk_3/01.flac")), a);
+        assert_eq!(album_key(Path::new("/m/Artist - Album/cue/Album.cue")), a);
+        // "CD Singles" / "Discography" nisu diskovi
+        assert_eq!(album_key(Path::new("/m/CD Singles/01.flac")), PathBuf::from("/m/CD Singles"));
+        assert_eq!(album_key(Path::new("/m/Discography/01.flac")), PathBuf::from("/m/Discography"));
+    }
 }
 
 #[cfg(test)]

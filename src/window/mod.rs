@@ -132,6 +132,7 @@ impl FlacsmithWindow {
 
         // Setup Drag and Drop
         self.setup_drag_and_drop();
+        self.setup_album_header_dnd();
         self.setup_files_tab();
         self.setup_cover();
         self.setup_editor_panel();
@@ -206,9 +207,19 @@ impl FlacsmithWindow {
         file_chooser.show();
     }
 
-    /// Učitaj fajlove/foldere prosleđene preko "Open With" ili komandne linije.
-    /// Folderi se rekurzivno skeniraju; ako je prozor već pun, pesme se dodaju.
-    pub fn open_paths(&self, paths: Vec<PathBuf>) {
+    /// Jedini ulaz za dodavanje (Files tab, DnD, "Open With", komandna linija).
+    /// Folderi se rekurzivno skeniraju. Pesme iz albuma koji je već u listi se
+    /// DODAJU; drugi album ZAMENJUJE listu (uz pitanje ako ima nesačuvanih
+    /// izmena tagova). `force_replace` = uvek zameni (drop na album header).
+    pub fn open_paths_with(&self, paths: Vec<PathBuf>, force_replace: bool) {
+        let imp = self.imp();
+        if imp.progress_box.is_visible() {
+            let toast = adw::Toast::new("Wait for the conversion to finish");
+            toast.set_timeout(3);
+            imp.toast_overlay.add_toast(toast);
+            return;
+        }
+
         let mut audio_files = Vec::new();
         for path in paths {
             if path.is_dir() {
@@ -217,9 +228,48 @@ impl FlacsmithWindow {
                 audio_files.push(path);
             }
         }
-        if !audio_files.is_empty() {
-            self.add_files(audio_files);
+        if audio_files.is_empty() {
+            return;
         }
+
+        let replace = {
+            let loaded = imp.audio_files.borrow();
+            !loaded.is_empty() && (force_replace || {
+                use crate::models::audio_file::album_key;
+                let current: std::collections::HashSet<PathBuf> =
+                    loaded.iter().map(|f| album_key(&f.path)).collect();
+                !audio_files.iter().any(|p| current.contains(&album_key(p)))
+            })
+        };
+
+        if replace && self.has_unsaved_tag_changes() {
+            let dialog = adw::AlertDialog::new(
+                Some("Discard Unsaved Changes?"),
+                Some("The current album has tag changes that weren't written to the files. Opening another album discards them."),
+            );
+            dialog.add_response("cancel", "Cancel");
+            dialog.add_response("discard", "Discard");
+            dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+            dialog.set_default_response(Some("cancel"));
+            dialog.set_close_response("cancel");
+            dialog.connect_response(
+                Some("discard"),
+                glib::clone!(
+                    #[weak(rename_to = window)]
+                    self,
+                    move |_, _| {
+                        window.add_files(audio_files.clone(), true);
+                    }
+                ),
+            );
+            dialog.present(Some(self));
+            return;
+        }
+        self.add_files(audio_files, replace);
+    }
+
+    pub fn open_paths(&self, paths: Vec<PathBuf>) {
+        self.open_paths_with(paths, false);
     }
 
     fn add_files_from_list(&self, files: &gio::ListModel) {
@@ -240,7 +290,7 @@ impl FlacsmithWindow {
         }
 
         if !flac_files.is_empty() {
-            self.add_files(flac_files);
+            self.add_files(flac_files, false);
         }
     }
 
@@ -270,7 +320,9 @@ impl FlacsmithWindow {
         }
     }
 
-    fn add_files(&self, files: Vec<PathBuf>) {
+    /// `replace` = lista se prazni tek kad novi fajlovi budu pročitani (bez
+    /// treptanja praznog ekrana dok traje čitanje).
+    fn add_files(&self, files: Vec<PathBuf>, replace: bool) {
         let imp = self.imp();
         println!("Processing {} files", files.len());
         if files.is_empty() {
@@ -326,6 +378,9 @@ impl FlacsmithWindow {
                     match taken {
                         None => glib::ControlFlow::Continue,
                         Some(all) => {
+                            if replace {
+                                window.remove_all_files();
+                            }
                             window.finish_add_files(all);
                             let imp = window.imp();
                             imp.choose_files_button.set_sensitive(true);
@@ -773,7 +828,7 @@ impl FlacsmithWindow {
             return;
         }
         self.remove_all_files();
-        self.add_files(paths);
+        self.add_files(paths, false);
     }
 
     /// (Re)postavi FileMonitor-e na sve roditeljske foldere učitanih fajlova. Kad neki
@@ -1282,9 +1337,8 @@ impl FlacsmithWindow {
         );
     }
 
-    /// Spuštanje fajlova/foldera (Files tab, Nautilus) bilo gde u sadržaj → dodaj
-    /// u listu. `GdkFileList` pokriva i Nautilus (text/uri-list GTK konvertuje).
-    /// Omot ima svoj drop target (slike) koji ima prednost nad ovim.
+    /// Prazan ekran: spuštanje fajlova/foldera na isprekidanu drop zonu.
+    /// `GdkFileList` prima i Nautilus (text/uri-list) i Files tab.
     fn setup_drag_and_drop(&self) {
         let imp = self.imp();
 
@@ -1310,7 +1364,7 @@ impl FlacsmithWindow {
             }
         ));
 
-        // Prazan ekran: istakni drop zonu (lista dobija standardni :drop(active) okvir).
+        // Visual feedback on drag enter
         drop_target.connect_enter(glib::clone!(
             #[weak]
             imp,
@@ -1321,6 +1375,8 @@ impl FlacsmithWindow {
                 gtk::gdk::DragAction::COPY
             }
         ));
+
+        // Remove visual feedback on drag leave
         drop_target.connect_leave(glib::clone!(
             #[weak]
             imp,
@@ -1329,7 +1385,48 @@ impl FlacsmithWindow {
             }
         ));
 
-        imp.content_stack.add_controller(drop_target);
+        imp.drop_area.add_controller(drop_target);
+    }
+
+    /// Album header (desno od omota): spuštanje fajlova/foldera ZAMENJUJE album.
+    fn setup_album_header_dnd(&self) {
+        let imp = self.imp();
+
+        let drop_target =
+            gtk::DropTarget::new(gtk::gdk::FileList::static_type(), gtk::gdk::DragAction::COPY);
+
+        let header_box = imp.album_info_box.clone();
+        drop_target.connect_accept(move |_target, _drop| {
+            header_box.add_css_class("drop-active");
+            true
+        });
+
+        let header_box_leave = imp.album_info_box.clone();
+        drop_target.connect_leave(move |_target| {
+            header_box_leave.remove_css_class("drop-active");
+        });
+
+        let header_box_drop = imp.album_info_box.clone();
+        drop_target.connect_drop(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            #[upgrade_or]
+            false,
+            move |_target, value, _x, _y| {
+                header_box_drop.remove_css_class("drop-active");
+                let Ok(list) = value.get::<gtk::gdk::FileList>() else {
+                    return false;
+                };
+                let paths: Vec<PathBuf> = list.files().iter().filter_map(|f| f.path()).collect();
+                if paths.is_empty() {
+                    return false;
+                }
+                window.open_paths_with(paths, true);
+                true
+            }
+        ));
+
+        imp.album_info_box.add_controller(drop_target);
     }
 
     /// Files tab: file browser + bookmarks u sidebaru. Klik na pesmu / Enter /
@@ -3712,7 +3809,7 @@ impl FlacsmithWindow {
             imp.pending_toast.replace(Some(msg));
             imp.preserve_names.set(true);
             self.clear_all_files();
-            self.add_files(originals);
+            self.add_files(originals, false);
         } else {
             imp.toast_overlay.add_toast(adw::Toast::new(&msg));
         }
@@ -3789,7 +3886,7 @@ impl FlacsmithWindow {
             imp.pending_toast.replace(Some(msg));
             imp.preserve_names.set(true);
             self.clear_all_files();
-            self.add_files(new_paths);
+            self.add_files(new_paths, false);
         } else {
             imp.toast_overlay.add_toast(adw::Toast::new(&msg));
         }

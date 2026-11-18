@@ -725,7 +725,7 @@
                                                     <property name="orientation">vertical</property>
                                                     <property name="hexpand">true</property>
                                                     <style>
-                                                      <class name="album-info" />
+                                                      <class name="album-header-dnd" />
                                                     </style>
                                                     <child>
                                                       <object class="GtkBox">
