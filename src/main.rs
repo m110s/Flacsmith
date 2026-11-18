@@ -1,12 +1,10 @@
 mod application;
 mod config;
 mod conversion;
-mod file_list;
 mod file_row;
 mod models;
 mod musicbrainz;
-mod preferences; // ← DODATO
-mod progress_view;
+mod preferences;
 mod settings;
 mod sidebar;
 mod utils;

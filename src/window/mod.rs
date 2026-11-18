@@ -132,7 +132,7 @@ impl FlacsmithWindow {
 
         // Setup Drag and Drop
         self.setup_drag_and_drop();
-        self.setup_album_header_dnd();
+        self.setup_files_tab();
         self.setup_cover();
         self.setup_editor_panel();
 
@@ -345,6 +345,22 @@ impl FlacsmithWindow {
             return;
         }
 
+        // Bez duplikata: fajl (ili CUE numera) koji je već u listi se preskače.
+        let key = |f: &AudioFile| (f.path.clone(), f.cue_track.as_ref().map(|t| t.start_ms));
+        let total = expanded_all.len();
+        let expanded_all: Vec<AudioFile> = {
+            let mut seen: std::collections::HashSet<_> =
+                imp.audio_files.borrow().iter().map(key).collect();
+            expanded_all.into_iter().filter(|f| seen.insert(key(f))).collect()
+        };
+        if expanded_all.is_empty() {
+            let msg = if total == 1 { "Already in the list" } else { "All already in the list" };
+            let toast = adw::Toast::new(msg);
+            toast.set_timeout(2);
+            imp.toast_overlay.add_toast(toast);
+            return;
+        }
+
         {
             let tag_mode = imp.tag_view_mode.get();
             let mut audio_files = imp.audio_files.borrow_mut();
@@ -377,6 +393,8 @@ impl FlacsmithWindow {
             }
         } // ← audio_files borrow_mut se oslobađa OVDE
 
+        self.sort_file_list();
+        self.sync_browser_loaded();
         imp.content_stack.set_visible_child_name("files");
         imp.write_tags_button.set_sensitive(true);
         imp.tag_edit_row.set_sensitive(true);
@@ -460,6 +478,7 @@ impl FlacsmithWindow {
 
         // Switch back to empty state
         imp.content_stack.set_visible_child_name("empty");
+        self.sync_browser_loaded();
 
         // Disable buttons
         imp.remove_files_button.set_sensitive(false);
@@ -1003,6 +1022,8 @@ impl FlacsmithWindow {
             imp.file_list.remove(&parent);
         }
 
+        self.sync_browser_loaded();
+
         // Check if list is empty
         if imp.file_list.first_child().is_none() {
             imp.content_stack.set_visible_child_name("empty");
@@ -1261,51 +1282,35 @@ impl FlacsmithWindow {
         );
     }
 
+    /// Spuštanje fajlova/foldera (Files tab, Nautilus) bilo gde u sadržaj → dodaj
+    /// u listu. `GdkFileList` pokriva i Nautilus (text/uri-list GTK konvertuje).
+    /// Omot ima svoj drop target (slike) koji ima prednost nad ovim.
     fn setup_drag_and_drop(&self) {
         let imp = self.imp();
 
-        // Create drop target for text/uri-list (standard file drop format)
-        let drop_target = gtk::DropTarget::new(glib::Type::STRING, gtk::gdk::DragAction::COPY);
+        let drop_target =
+            gtk::DropTarget::new(gtk::gdk::FileList::static_type(), gtk::gdk::DragAction::COPY);
 
-        // When files are dropped
         drop_target.connect_drop(glib::clone!(
             #[weak(rename_to = window)]
             self,
             #[upgrade_or]
             false,
             move |_, value, _, _| {
-                if let Ok(uris) = value.get::<String>() {
-                    println!("Dropped URIs: {}", uris);
-
-                    let files = gio::ListStore::new::<gio::File>();
-
-                    // Split by newlines (standard URI list format)
-                    for uri in uris.lines() {
-                        let uri = uri.trim();
-                        if !uri.is_empty() {
-                            // Handle both file:// URIs and plain paths
-                            let file = if uri.starts_with("file://") {
-                                gio::File::for_uri(uri)
-                            } else {
-                                gio::File::for_path(uri)
-                            };
-
-                            files.append(&file);
-                            println!("Added file: {:?}", file.path());
-                        }
-                    }
-
-                    if files.n_items() > 0 {
-                        window.add_files_from_list(files.upcast_ref::<gio::ListModel>());
-                        return true;
-                    }
+                window.imp().drop_area.remove_css_class("drop-active");
+                let Ok(list) = value.get::<gtk::gdk::FileList>() else {
+                    return false;
+                };
+                let paths: Vec<PathBuf> = list.files().iter().filter_map(|f| f.path()).collect();
+                if paths.is_empty() {
+                    return false;
                 }
-
-                false
+                window.open_paths(paths);
+                true
             }
         ));
 
-        // Visual feedback on drag enter
+        // Prazan ekran: istakni drop zonu (lista dobija standardni :drop(active) okvir).
         drop_target.connect_enter(glib::clone!(
             #[weak]
             imp,
@@ -1316,8 +1321,6 @@ impl FlacsmithWindow {
                 gtk::gdk::DragAction::COPY
             }
         ));
-
-        // Remove visual feedback on drag leave
         drop_target.connect_leave(glib::clone!(
             #[weak]
             imp,
@@ -1326,8 +1329,81 @@ impl FlacsmithWindow {
             }
         ));
 
-        // Add drop target to the drop area
-        imp.drop_area.add_controller(drop_target);
+        imp.content_stack.add_controller(drop_target);
+    }
+
+    /// Files tab: file browser + bookmarks u sidebaru. Klik na pesmu / Enter /
+    /// više izabranih → dodaj u listu; dvoklik na sliku → omot.
+    fn setup_files_tab(&self) {
+        let imp = self.imp();
+        let start = AppSettings::load().browser_path.map(PathBuf::from);
+        let tab = crate::sidebar::create_files_tab(self, &imp.toast_overlay, start);
+        imp.files_tab_box.append(&tab.widget);
+
+        tab.browser.connect_add(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |paths| {
+                window.open_paths(paths);
+            }
+        ));
+        tab.browser.connect_cover(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |path| {
+                if window.imp().audio_files.borrow().is_empty() {
+                    let toast = adw::Toast::new("Add songs first, then choose a cover");
+                    toast.set_timeout(3);
+                    window.imp().toast_overlay.add_toast(toast);
+                } else {
+                    window.set_cover(path);
+                }
+            }
+        ));
+        imp.files_tab.replace(Some(tab));
+    }
+
+    /// Files tab: oznaka ✓ na fajlovima koji su u listi.
+    fn sync_browser_loaded(&self) {
+        let imp = self.imp();
+        let loaded: std::collections::HashSet<PathBuf> =
+            imp.audio_files.borrow().iter().map(|f| f.path.clone()).collect();
+        if let Some(tab) = imp.files_tab.borrow().as_ref() {
+            tab.browser.set_loaded(loaded);
+        }
+    }
+
+    /// Lista po folderu, pa disku, numeri i imenu fajla — pesme dodate jedna po
+    /// jedna (Files tab) stoje po redu albuma, a više albuma ne meša numere.
+    fn sort_file_list(&self) {
+        use crate::sidebar::file_types::natural_cmp;
+        let imp = self.imp();
+
+        imp.audio_files.borrow_mut().sort_by(|a, b| {
+            let da = a.path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+            let db = b.path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+            natural_cmp(&da, &db)
+                .then(a.disc_number.unwrap_or(0).cmp(&b.disc_number.unwrap_or(0)))
+                .then(a.track_number.unwrap_or(0).cmp(&b.track_number.unwrap_or(0)))
+                .then_with(|| natural_cmp(&a.filename, &b.filename))
+        });
+
+        // Preuredi postojeće redove (widgeti i njihovi signali ostaju isti).
+        let mut rows: std::collections::HashMap<u64, FileRow> = std::collections::HashMap::new();
+        while let Some(row) = imp.file_list.first_child() {
+            if let Some(list_row) = row.downcast_ref::<gtk::ListBoxRow>() {
+                if let Some(file_row) = list_row.child().and_downcast::<FileRow>() {
+                    list_row.set_child(None::<&gtk::Widget>);
+                    rows.insert(file_row.id(), file_row);
+                }
+            }
+            imp.file_list.remove(&row);
+        }
+        for f in imp.audio_files.borrow().iter() {
+            if let Some(file_row) = rows.remove(&f.id) {
+                imp.file_list.append(&file_row);
+            }
+        }
     }
 
     fn update_album_header(&self) {
@@ -1570,58 +1646,6 @@ impl FlacsmithWindow {
                 (estimated_minutes * 3.84 * 1024.0 * 1024.0) as u64
             }
         }
-    }
-
-    fn setup_album_header_dnd(&self) {
-        let imp = self.imp();
-
-        let drop_target =
-            gtk::DropTarget::new(gio::File::static_type(), gtk::gdk::DragAction::COPY);
-
-        // Drop-zona za NOV album je samo info deo (desno od covera); cover ima svoj image-drop.
-        let header_box = imp.album_info_box.clone();
-
-        drop_target.connect_accept(move |_target, _drop| {
-            header_box.add_css_class("drop-active");
-            true
-        });
-
-        let header_box_leave = imp.album_info_box.clone();
-        drop_target.connect_leave(move |_target| {
-            header_box_leave.remove_css_class("drop-active");
-        });
-
-        let header_box_drop = imp.album_info_box.clone();
-        drop_target.connect_drop(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            #[upgrade_or]
-            false,
-            move |_target, value, _x, _y| {
-                header_box_drop.remove_css_class("drop-active");
-
-                if let Ok(file) = value.get::<gio::File>() {
-                    let path = file.path().unwrap();
-
-                    // Clear existing files first
-                    window.clear_all_files();
-
-                    // Add new files
-                    if path.is_dir() {
-                        let mut flac_files = Vec::new();
-                        window.add_files_from_directory(&path, &mut flac_files);
-                        window.add_files(flac_files);
-                    } else if is_supported_input(&path) {
-                        window.add_files(vec![path]);
-                    }
-
-                    return true;
-                }
-                false
-            }
-        ));
-
-        imp.album_info_box.add_controller(drop_target);
     }
 
     /// Cover thumbnail: klik za izbor slike + drop slike. Stage-uje cover u memoriji.
@@ -3785,6 +3809,7 @@ impl FlacsmithWindow {
 
         // Hide album header
         imp.album_header_box.set_visible(false);
+        self.sync_browser_loaded();
 
         // Reset cover staged za prethodni album (sledeći album radi auto-detekciju)
         imp.cover_path.replace(None);

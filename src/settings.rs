@@ -137,6 +137,9 @@ pub struct AppSettings {
     /// Podrazumevano se učitavaju samo konvertovani fajlovi.
     #[serde(default)]
     pub keep_unconverted_in_list: bool,
+    /// Poslednji folder u Files tabu (čuva se pri zatvaranju prozora).
+    #[serde(default)]
+    pub browser_path: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -153,6 +156,7 @@ impl Default for AppSettings {
             mb_only_fill_empty: true,
             mb_set_track_titles: true,
             keep_unconverted_in_list: false,
+            browser_path: None,
         }
     }
 }

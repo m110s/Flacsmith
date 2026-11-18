@@ -116,6 +116,11 @@ pub struct FlacsmithWindow {
     #[template_child]
     pub content_page: TemplateChild<adw::NavigationPage>,
 
+    /// Files tab (sidebar) — kontejner u koji se ubacuje file browser + bookmarks.
+    #[template_child]
+    pub files_tab_box: TemplateChild<gtk::Box>,
+    pub files_tab: RefCell<Option<crate::sidebar::FilesTab>>,
+
     #[template_child]
     pub tag_edit_list: TemplateChild<gtk::ListBox>,
     #[template_child]
@@ -272,6 +277,11 @@ impl ObjectImpl for FlacsmithWindow {
         obj.connect_close_request(|win| {
             let mut settings = AppSettings::load();
             settings.window_maximized = win.is_maximized();
+            // Poslednji folder u Files tabu — sledeće pokretanje kreće odatle.
+            if let Some(tab) = win.imp().files_tab.borrow().as_ref() {
+                settings.browser_path =
+                    Some(tab.browser.current_path().to_string_lossy().to_string());
+            }
             let (w, h) = win.default_size();
             if w > 0 && h > 0 {
                 settings.window_width = w;
@@ -323,6 +333,8 @@ impl Default for FlacsmithWindow {
             cover_picture: TemplateChild::default(),
             cover_path: RefCell::new(None),
             cover_embedded_src: RefCell::new(None),
+            files_tab_box: TemplateChild::default(),
+            files_tab: RefCell::new(None),
             tag_edit_list: TemplateChild::default(),
             tag_edit_row: TemplateChild::default(),
             file_edit_list: TemplateChild::default(),

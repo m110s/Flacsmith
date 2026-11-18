@@ -73,6 +73,22 @@
                         <property name="vexpand">true</property>
                         <property name="hexpand">true</property>
 
+                        <!-- Tab 0: Files (file browser + bookmarks) — sadržaj se gradi u
+                             kodu (sidebar::create_files_tab) i ubacuje u files_tab_box -->
+                        <child>
+                          <object class="AdwViewStackPage">
+                            <property name="name">files</property>
+                            <property name="title">Files</property>
+                            <property name="icon-name">folder-symbolic</property>
+                            <property name="child">
+                              <object class="GtkBox" id="files_tab_box">
+                                <property name="orientation">vertical</property>
+                                <property name="vexpand">true</property>
+                              </object>
+                            </property>
+                          </object>
+                        </child>
+
                         <!-- Tab 1: Conversion (postojeći sadržaj) -->
                         <child>
                           <object class="AdwViewStackPage">
@@ -707,7 +723,7 @@
                                                     <property name="orientation">vertical</property>
                                                     <property name="hexpand">true</property>
                                                     <style>
-                                                      <class name="album-header-dnd" />
+                                                      <class name="album-info" />
                                                     </style>
                                                     <child>
                                                       <object class="GtkBox">
