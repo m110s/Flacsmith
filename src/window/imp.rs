@@ -12,6 +12,9 @@ use std::cell::RefCell;
 #[derive(Debug, Clone)]
 pub struct LookupPanel {
     pub dialog: adw::Dialog,
+    /// Sažetak iznad pregleda ("16 tracks will change" / zašto nema izmena).
+    pub status_label: gtk::Label,
+    pub apply_btn: gtk::Button,
     /// Izbor obrasca imena fajla ("Auto-detect" ili eksplicitni pattern).
     pub pattern_combo: adw::ComboRow,
     /// Lista preview redova: šta bi bilo popunjeno za svaki fajl.
@@ -82,8 +85,10 @@ pub struct FlacsmithWindow {
     pub content_page: TemplateChild<adw::NavigationPage>,
     #[template_child]
     pub window_title: TemplateChild<adw::WindowTitle>,
+    /// Convert… u traci akcija (istaknuto kad format traži konverziju).
+    pub convert_button: gtk::Button,
     #[template_child]
-    pub convert_button: TemplateChild<gtk::Button>,
+    pub actions_top: TemplateChild<gtk::Box>,
     #[template_child]
     pub toast_overlay: TemplateChild<adw::ToastOverlay>,
     #[template_child]

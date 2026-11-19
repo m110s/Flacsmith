@@ -11,7 +11,7 @@ use gtk::subclass::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
-/// Lista sa pregledom / numerama unutar grupe (izgled kao boxed-list).
+/// Lista sa numerama unutar grupe (izgled kao boxed-list).
 fn boxed_list() -> gtk::ListBox {
     let list = gtk::ListBox::new();
     list.set_selection_mode(gtk::SelectionMode::None);
@@ -19,19 +19,74 @@ fn boxed_list() -> gtk::ListBox {
     list
 }
 
+/// Stranica sa fiksnim grupama gore i listom (pregled, rezultati) koja se skroluje
+/// unutar svog okvira i popunjava ostatak visine. Vraća (stranica, lista, red
+/// naslova liste — za dugme ili status uz naslov, sekcija liste).
+pub(super) fn framed_page(
+    groups: &[&adw::PreferencesGroup],
+    list_title: &str,
+) -> (gtk::Widget, gtk::ListBox, gtk::Box, gtk::Box) {
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 24);
+    body.set_margin_top(24);
+    body.set_margin_bottom(24);
+    body.set_margin_start(12);
+    body.set_margin_end(12);
+    for g in groups {
+        body.append(*g);
+    }
+
+    let section = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    section.set_vexpand(true);
+    let heading_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let heading = gtk::Label::new(Some(list_title));
+    heading.set_xalign(0.0);
+    heading.set_hexpand(true);
+    heading.add_css_class("heading");
+    heading_row.append(&heading);
+    section.append(&heading_row);
+
+    let list = gtk::ListBox::new();
+    list.set_selection_mode(gtk::SelectionMode::None);
+    list.set_show_separators(true);
+    list.set_valign(gtk::Align::Start);
+    list.add_css_class("frame-list");
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
+    scroll.set_vexpand(true);
+    scroll.set_child(Some(&list));
+    let frame = gtk::Frame::new(None);
+    frame.add_css_class("card");
+    frame.add_css_class("view");
+    frame.set_vexpand(true);
+    frame.set_child(Some(&scroll));
+    section.append(&frame);
+    body.append(&section);
+
+    let clamp = adw::Clamp::new();
+    clamp.set_maximum_size(600);
+    clamp.set_child(Some(&body));
+    (clamp.upcast(), list, heading_row, section)
+}
+
 impl FlacsmithWindow {
-    /// Okvir dijaloga alata: Cancel (levo) + glavno dugme (desno), sadržaj = stranica.
+    /// Jedinstvena veličina svih dijaloga: širina 640, visina prati visinu prozora
+    /// (kao AdwPreferencesDialog) — Adw ga dodatno smanji ako prozor nije dovoljan.
+    pub(super) fn dialog_size(&self) -> (i32, i32) {
+        (640, (self.height() - 48).max(360))
+    }
+
+    /// Okvir dijaloga alata: Cancel (levo) + glavno dugme (desno).
     fn tool_dialog(
         &self,
         title: &str,
-        size: (i32, i32),
         primary: &str,
-        page: &adw::PreferencesPage,
+        page: &impl IsA<gtk::Widget>,
     ) -> (adw::Dialog, gtk::Button) {
         let dialog = adw::Dialog::new();
         dialog.set_title(title);
-        dialog.set_content_width(size.0);
-        dialog.set_content_height(size.1);
+        let (w, h) = self.dialog_size();
+        dialog.set_content_width(w);
+        dialog.set_content_height(h);
 
         let header = adw::HeaderBar::new();
         header.set_show_start_title_buttons(false);
@@ -111,7 +166,7 @@ impl FlacsmithWindow {
         write_group.add(&clean_tags_switch);
         page.add(&write_group);
 
-        let (dialog, apply) = self.tool_dialog("Edit Album", (620, 760), "_Apply", &page);
+        let (dialog, apply) = self.tool_dialog("Edit Album", "_Apply", &page);
         let editor = imp::EditorPanel {
             dialog: dialog.clone(),
             album_row,
@@ -197,7 +252,6 @@ impl FlacsmithWindow {
         if self.imp().session.is_empty() {
             return;
         }
-        let page = adw::PreferencesPage::new();
 
         let pattern_group = adw::PreferencesGroup::new();
         pattern_group.set_title("File Name Pattern");
@@ -217,24 +271,17 @@ impl FlacsmithWindow {
             "%d.%n. %a - %t",
         ])));
         pattern_group.add(&pattern_combo);
-        page.add(&pattern_group);
 
-        let preview_group = adw::PreferencesGroup::new();
-        preview_group.set_title("New Names");
-        let preview_list = boxed_list();
-        preview_group.add(&preview_list);
-        page.add(&preview_group);
-
-        // Vraćanje imena kakva su bila pri učitavanju albuma.
-        let restore_group = adw::PreferencesGroup::new();
-        let restore = adw::ButtonRow::new();
-        restore.set_title("Restore Original Names");
+        // Vraćanje imena kakva su bila pri učitavanju albuma (uz naslov liste).
+        let (page, preview_list, heading_row, _) = framed_page(&[&pattern_group], "New Names");
+        let restore = gtk::Button::with_label("Restore Original Names");
+        restore.add_css_class("flat");
+        restore.set_valign(gtk::Align::Center);
         let current: Vec<_> = self.imp().session.files().iter().map(|f| f.path.clone()).collect();
         restore.set_sensitive(self.imp().session.original_names() != current);
-        restore_group.add(&restore);
-        page.add(&restore_group);
+        heading_row.append(&restore);
 
-        let (dialog, rename) = self.tool_dialog("Rename Files", (620, 700), "_Rename", &page);
+        let (dialog, rename) = self.tool_dialog("Rename Files", "_Rename", &page);
         self.imp().file_editor.replace(Some(imp::FileEditPanel {
             dialog: dialog.clone(),
             pattern_combo: pattern_combo.clone(),
@@ -252,7 +299,7 @@ impl FlacsmithWindow {
             self,
             move |_| window.rename_files()
         ));
-        restore.connect_activated(glib::clone!(
+        restore.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
             self,
             move |_| window.reset_names()
@@ -273,7 +320,6 @@ impl FlacsmithWindow {
         if self.imp().session.is_empty() {
             return;
         }
-        let page = adw::PreferencesPage::new();
 
         let group = adw::PreferencesGroup::new();
         group.set_title("File Name Pattern");
@@ -299,20 +345,28 @@ impl FlacsmithWindow {
         group.add(&pattern_combo);
         let only_empty_switch = adw::SwitchRow::new();
         only_empty_switch.set_title("Only Fill Empty Tags");
-        only_empty_switch.set_active(true);
+        only_empty_switch.set_subtitle("Off: replace existing tags with values from the file names");
+        only_empty_switch.set_active(AppSettings::load().names_only_fill_empty);
+        only_empty_switch.connect_active_notify(|sw| {
+            let mut s = AppSettings::load();
+            s.names_only_fill_empty = sw.is_active();
+            let _ = s.save();
+        });
         group.add(&only_empty_switch);
-        page.add(&group);
+        let (page, preview_list, _, section) = framed_page(&[&group], "Preview");
+        // Sažetak ispod naslova liste: koliko se menja, ili zašto ništa.
+        let status_label = gtk::Label::new(None);
+        status_label.set_xalign(0.0);
+        status_label.set_wrap(true);
+        status_label.add_css_class("dim-label");
+        status_label.add_css_class("caption");
+        section.insert_child_after(&status_label, section.first_child().as_ref());
 
-        let preview_group = adw::PreferencesGroup::new();
-        preview_group.set_title("Preview");
-        let preview_list = boxed_list();
-        preview_group.add(&preview_list);
-        page.add(&preview_group);
-
-        let (dialog, apply) =
-            self.tool_dialog("Tags from Filenames", (620, 700), "_Apply", &page);
+        let (dialog, apply) = self.tool_dialog("Tags from Filenames", "_Apply", &page);
         self.imp().lookup_panel.replace(Some(imp::LookupPanel {
             dialog: dialog.clone(),
+            status_label,
+            apply_btn: apply.clone(),
             pattern_combo: pattern_combo.clone(),
             preview_list,
             only_empty_switch: only_empty_switch.clone(),
@@ -350,7 +404,6 @@ impl FlacsmithWindow {
         if self.imp().session.is_empty() {
             return;
         }
-        let page = adw::PreferencesPage::new();
 
         let search_group = adw::PreferencesGroup::new();
         search_group.set_title("Search MusicBrainz");
@@ -364,7 +417,6 @@ impl FlacsmithWindow {
         artist_row.set_title("Artist");
         search_group.add(&album_row);
         search_group.add(&artist_row);
-        page.add(&search_group);
 
         let settings = AppSettings::load();
         let opts_group = adw::PreferencesGroup::new();
@@ -377,7 +429,6 @@ impl FlacsmithWindow {
         titles_switch.set_active(settings.mb_set_track_titles);
         opts_group.add(&only_empty_switch);
         opts_group.add(&titles_switch);
-        page.add(&opts_group);
         only_empty_switch.connect_active_notify(|sw| {
             let mut s = AppSettings::load();
             s.mb_only_fill_empty = sw.is_active();
@@ -389,26 +440,44 @@ impl FlacsmithWindow {
             let _ = s.save();
         });
 
-        let results_group = adw::PreferencesGroup::new();
-        results_group.set_title("Releases");
+        // Naš album (za poređenje sa izdanjima) — treći red pretrage, samo prikaz,
+        // isti izgled kao polja iznad (mali natpis, vrednost ispod).
+        let ours = adw::ActionRow::new();
+        ours.set_use_markup(false);
+        ours.add_css_class("property");
+        ours.set_title("Your Album");
+        {
+            let files = self.imp().session.files();
+            let first = &files[0];
+            let nonempty = |o: &Option<String>| o.clone().filter(|s| !s.trim().is_empty());
+            let mut sub: Vec<String> = Vec::new();
+            sub.push(nonempty(&first.album).unwrap_or_else(|| "Unknown Album".into()));
+            sub.extend(nonempty(&first.album_artist).or_else(|| nonempty(&first.artist)));
+            sub.extend(nonempty(&first.year));
+            sub.push(format!("{} tracks", files.len()));
+            let discs: std::collections::BTreeSet<u32> =
+                files.iter().map(|f| f.disc_number.unwrap_or(1)).collect();
+            if discs.len() > 1 {
+                sub.push(format!("{} discs", discs.len()));
+            }
+            ours.set_subtitle(&sub.join(" · "));
+        }
+        search_group.add(&ours);
+
+        // Izdanja: okvir sa unutrašnjim skrolom; status ispod naslova.
+        let (page, results_list, _, section) =
+            framed_page(&[&search_group, &opts_group], "Releases");
         let status_label = gtk::Label::new(None);
         status_label.set_xalign(0.0);
         status_label.set_wrap(true);
-        status_label.set_margin_bottom(6);
         status_label.add_css_class("dim-label");
         status_label.add_css_class("caption");
-        results_group.add(&status_label);
-        let results_list = gtk::ListBox::new();
+        section.insert_child_after(&status_label, section.first_child().as_ref());
         results_list.set_selection_mode(gtk::SelectionMode::Single);
-        results_list.add_css_class("boxed-list");
         // Jedan klik bira izdanje; dvoklik (ili dugme oka) otvara pregled.
         results_list.set_activate_on_single_click(false);
-        // Skrivena dok pretraga ne vrati izdanja (status ispod naslova objašnjava).
-        results_list.set_visible(false);
-        results_group.add(&results_list);
-        page.add(&results_group);
 
-        let (dialog, apply_btn) = self.tool_dialog("MusicBrainz", (640, 820), "_Apply", &page);
+        let (dialog, apply_btn) = self.tool_dialog("MusicBrainz", "_Apply", &page);
         apply_btn.set_sensitive(false);
         // Enter u poljima pokreće pretragu, ne Apply.
         dialog.set_default_widget(None::<&gtk::Widget>);

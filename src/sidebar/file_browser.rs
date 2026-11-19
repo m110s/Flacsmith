@@ -108,6 +108,9 @@ pub struct FileBrowser {
     /// Višestruka selekcija u trenutku pritiska na jednu od njenih stavki
     /// (dvoklik na nju dodaje sve — vidi opis modula)
     multi_press: RefCell<Option<(Vec<PathBuf>, Instant)>>,
+    /// Ctrl + dvoklik je upravo poslao stavku u listu — aktivacija koja sledi
+    /// (ListView dvoklik) ne sme još i da otvori folder.
+    ctrl_added: Cell<Option<Instant>>,
     /// Fajlovi koji su već u listi (oznaka ✓)
     loaded: RefCell<HashSet<PathBuf>>,
     rows: RefCell<Vec<RowRef>>,
@@ -160,6 +163,7 @@ impl FileBrowser {
             reload_version: Cell::new(0),
             row_hit: Cell::new(false),
             multi_press: RefCell::new(None),
+            ctrl_added: Cell::new(None),
             loaded: RefCell::new(HashSet::new()),
             rows: RefCell::new(Vec::new()),
             toast_overlay: toast_overlay.clone(),
@@ -612,6 +616,20 @@ impl FileBrowser {
             let Some(b) = weak.upgrade() else { return };
             let Some(entry) = b.entry_at(position) else { return };
 
+            // Ctrl + dvoklik je već obrađen u handleru pritiska.
+            if b.ctrl_added.take().is_some_and(|t| t.elapsed() < Duration::from_millis(600)) {
+                return;
+            }
+            // Ctrl + Enter: pošalji u listu (folder = ceo album) umesto otvaranja.
+            if b.ctrl_held() {
+                if b.selection.is_selected(position) && b.selected_entries().len() > 1 {
+                    b.emit_add(b.selected_addable());
+                } else {
+                    b.add_entry(&entry);
+                }
+                return;
+            }
+
             // Dvoklik: selekcija zapamćena pri prvom pritisku
             if let Some(paths) = b.take_multi_press(Path::new(&entry.full_path())) {
                 b.restore_selection(&paths);
@@ -655,6 +673,29 @@ impl FileBrowser {
         }
         let n = self.list_store.n_items();
         self.selection.set_selection(&selected, &gtk::Bitset::new_range(0, n));
+    }
+
+    /// Da li je Ctrl trenutno pritisnut (za Ctrl + Enter).
+    fn ctrl_held(&self) -> bool {
+        self.list_view
+            .display()
+            .default_seat()
+            .and_then(|seat| seat.keyboard())
+            .is_some_and(|kb| kb.modifier_state().contains(gdk::ModifierType::CONTROL_MASK))
+    }
+
+    /// Ctrl + dvoklik / Ctrl + Enter: folder → ceo album u listu (umesto otvaranja);
+    /// pesma / CUE → u listu; slika → omot.
+    fn add_entry(self: &Rc<Self>, entry: &FileEntry) {
+        if entry.filename() == PARENT_NAME {
+            return;
+        }
+        let path = PathBuf::from(entry.full_path());
+        if entry.is_directory() {
+            self.emit_add(vec![path]);
+        } else {
+            self.open_entry(entry);
+        }
     }
 
     /// Folder → otvori; pesma / CUE → dodaj u listu; slika → omot
@@ -1309,11 +1350,20 @@ fn build_factory(browser: Weak<FileBrowser>) -> gtk::SignalListItemFactory {
         let weak_item = list_item.downgrade();
         let weak_b = weak_setup.clone();
         press.connect_pressed(move |g, n_press, _, _| {
+            let (Some(item), Some(b)) = (weak_item.upgrade(), weak_b.upgrade()) else { return };
+            let mods = g.current_event_state();
+            // Ctrl + dvoklik: folder ide u listu kao album (umesto otvaranja).
+            if n_press == 2 && mods.contains(gdk::ModifierType::CONTROL_MASK) {
+                let pos = item.position();
+                if let Some(entry) = b.entry_at(pos) {
+                    b.ctrl_added.set(Some(Instant::now()));
+                    b.add_entry(&entry);
+                }
+                return;
+            }
             if n_press != 1 {
                 return;
             }
-            let (Some(item), Some(b)) = (weak_item.upgrade(), weak_b.upgrade()) else { return };
-            let mods = g.current_event_state();
             if mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK) {
                 b.multi_press.replace(None);
                 return;

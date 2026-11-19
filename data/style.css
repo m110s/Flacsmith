@@ -60,18 +60,19 @@ toggle-group.theme-toggle-group > toggle {
 /* Cover art thumbnail */
 .cover-button {
     padding: 0;
+    border-radius: 12px;
     min-width: 132px;
     min-height: 132px;
 }
 
 .cover-frame {
-    border-radius: 8px;
+    border-radius: 12px;
     border: 1px solid alpha(@borders, 0.6);
     background-color: alpha(@window_fg_color, 0.05);
 }
 
 .cover-frame > picture {
-    border-radius: 8px;
+    border-radius: 12px;
 }
 
 /* Cover drop hover feedback */
@@ -136,4 +137,47 @@ listview.file-browser > row:selected:focus-visible {
 /* Zaglavlje diska u listi numera (multi-disc) */
 .track-list .disc-header {
     padding: 12px 12px 6px 12px;
+}
+
+/* Kartica albuma: unutrašnji razmak; traka akcija ispod tanke linije */
+.album-card > box:first-child {
+    padding: 12px;
+}
+
+.album-actions {
+    padding: 10px 12px 12px 12px;
+}
+
+/* Liste u kartici (numere, pregledi u dijalozima): bez sopstvene pozadine —
+   pozadina je kartica */
+.track-list,
+.frame-list {
+    background: transparent;
+}
+
+/* Close Album u headerbaru: crven na hover (album nestaje iz prozora) */
+.close-album:hover {
+    color: @error_color;
+    background-color: alpha(@error_color, 0.12);
+}
+
+/* Omot: na hover tamni sloj sa "Change Cover…" — signal da se klikom menja */
+.cover-hover {
+    opacity: 0;
+    color: white;
+    background-color: alpha(black, 0.5);
+    border-radius: 12px;
+    transition: opacity 150ms ease;
+}
+
+.cover-button:hover .cover-hover,
+.cover-button:focus-visible .cover-hover,
+.cover-button.drop-active .cover-hover {
+    opacity: 1;
+}
+
+/* Ukloni numeru iz liste: crven na hover */
+.track-list row .track-remove:hover {
+    color: @error_color;
+    background-color: alpha(@error_color, 0.12);
 }

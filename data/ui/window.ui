@@ -5,7 +5,8 @@
     <property name="default-width">870</property>
     <property name="default-height">1000</property>
     <property name="width-request">870</property>
-    <property name="height-request">1000</property>
+    <!-- Dijalozi prate visinu prozora (dialog_size), pa niži prozor nije problem -->
+    <property name="height-request">640</property>
 
     <child>
       <object class="AdwNavigationSplitView" id="split_view">
@@ -70,11 +71,15 @@
                             <property name="title">Flacsmith</property>
                           </object>
                         </property>
-                        <child type="end">
-                          <object class="GtkButton" id="convert_button">
-                            <property name="label">Convert…</property>
-                            <property name="action-name">win.convert</property>
-                            <property name="tooltip-text">Convert tracks to another format</property>
+                        <!-- Zatvori album: levo (daleko od ✕ prozora), crven na hover -->
+                        <child type="start">
+                          <object class="GtkButton">
+                            <property name="icon-name">media-eject-symbolic</property>
+                            <property name="tooltip-text">Close Album</property>
+                            <property name="action-name">win.close-album</property>
+                            <style>
+                              <class name="close-album" />
+                            </style>
                           </object>
                         </child>
                       </object>
@@ -100,20 +105,26 @@
                               <object class="GtkScrolledWindow">
                                 <property name="hscrollbar-policy">never</property>
                                 <property name="child">
+                                  <!-- Zona popunjava ceo desni deo; sadržaj u sredini -->
+                                  <object class="GtkBox" id="drop_area">
+                                    <property name="orientation">vertical</property>
+                                    <property name="vexpand">true</property>
+                                    <property name="margin-top">12</property>
+                                    <property name="margin-bottom">12</property>
+                                    <property name="margin-start">12</property>
+                                    <property name="margin-end">12</property>
+                                    <style>
+                                      <class name="dnd-area" />
+                                    </style>
+                                    <child>
                                   <object class="AdwClamp">
                                     <property name="maximum-size">560</property>
                                     <property name="valign">center</property>
-                                    <property name="margin-top">24</property>
-                                    <property name="margin-bottom">24</property>
-                                    <property name="margin-start">24</property>
-                                    <property name="margin-end">24</property>
+                                    <property name="vexpand">true</property>
                                     <child>
-                                      <object class="GtkBox" id="drop_area">
+                                      <object class="GtkBox">
                                         <property name="orientation">vertical</property>
                                         <property name="spacing">12</property>
-                                        <style>
-                                          <class name="dnd-area" />
-                                        </style>
                                         <child>
                                           <object class="GtkFrame">
                                             <property name="halign">center</property>
@@ -141,7 +152,7 @@
                                         </child>
                                         <child>
                                           <object class="GtkLabel">
-                                            <property name="label">Drag a folder or audio files here, or double-click an album in the sidebar</property>
+                                            <property name="label">Drag a folder or audio files here, or Ctrl+double-click an album folder in the sidebar</property>
                                             <property name="wrap">true</property>
                                             <property name="justify">center</property>
                                             <style>
@@ -192,6 +203,8 @@
                                       </object>
                                     </child>
                                   </object>
+                                    </child>
+                                  </object>
                                 </property>
                               </object>
                             </property>
@@ -203,30 +216,43 @@
                           <object class="GtkStackPage">
                             <property name="name">files</property>
                             <property name="child">
-                              <object class="GtkScrolledWindow">
-                                <property name="hscrollbar-policy">never</property>
-                                <property name="vexpand">true</property>
-                                <property name="child">
+                                  <!-- Dva bloka: kartica albuma (fiksna) + kartica numera (skroluje se iznutra) -->
                                   <object class="AdwClamp">
                                     <property name="maximum-size">900</property>
-                                    <property name="margin-top">18</property>
-                                    <property name="margin-bottom">18</property>
+                                    <property name="vexpand">true</property>
+                                    <property name="margin-top">12</property>
+                                    <property name="margin-bottom">12</property>
                                     <property name="margin-start">12</property>
                                     <property name="margin-end">12</property>
                                     <child>
                                       <object class="GtkBox">
                                         <property name="orientation">vertical</property>
-                                        <property name="spacing">18</property>
+                                        <property name="spacing">12</property>
 
+                                        <!-- Kartica albuma: omot + podaci, pa traka akcija -->
+                                        <child>
+                                          <object class="GtkBox">
+                                            <property name="orientation">vertical</property>
+                                            <style>
+                                              <class name="card" />
+                                              <class name="album-card" />
+                                            </style>
                                         <!-- Zaglavlje albuma: omot (klik/drop slike) + podaci (drop = novi album) -->
                                         <child>
                                           <object class="GtkBox" id="album_header_box">
                                             <property name="orientation">horizontal</property>
+                                            <!-- eksplicitno: vexpand unutrašnjeg reda ne sme da razvuče karticu -->
+                                            <property name="vexpand">false</property>
                                             <property name="valign">start</property>
                                             <property name="spacing">12</property>
                                             <child>
                                               <object class="GtkButton" id="cover_button">
                                                 <property name="valign">center</property>
+                                                <property name="cursor">
+                                                  <object class="GdkCursor">
+                                                    <property name="name">pointer</property>
+                                                  </object>
+                                                </property>
                                                 <property name="tooltip-text">Click or drop an image to set the cover</property>
                                                 <style>
                                                   <class name="flat" />
@@ -234,14 +260,48 @@
                                                 </style>
                                                 <property name="child">
                                                   <object class="GtkFrame" id="cover_frame">
+                                                    <property name="overflow">hidden</property>
                                                     <style>
                                                       <class name="cover-frame" />
                                                     </style>
                                                     <property name="child">
-                                                      <object class="GtkImage" id="cover_picture">
-                                                        <property name="pixel-size">128</property>
-                                                        <property name="halign">center</property>
-                                                        <property name="valign">center</property>
+                                                      <!-- Na hover: tamni sloj + "Change Cover…" (može da se klikne) -->
+                                                      <object class="GtkOverlay">
+                                                        <property name="child">
+                                                          <object class="GtkImage" id="cover_picture">
+                                                            <property name="pixel-size">128</property>
+                                                            <property name="halign">center</property>
+                                                            <property name="valign">center</property>
+                                                          </object>
+                                                        </property>
+                                                        <child type="overlay">
+                                                          <object class="GtkBox">
+                                                            <property name="orientation">vertical</property>
+                                                            <property name="spacing">6</property>
+                                                            <property name="can-target">false</property>
+                                                            <style>
+                                                              <class name="cover-hover" />
+                                                            </style>
+                                                            <child>
+                                                              <object class="GtkImage">
+                                                                <property name="icon-name">image-x-generic-symbolic</property>
+                                                                <property name="pixel-size">24</property>
+                                                                <property name="valign">end</property>
+                                                                <property name="vexpand">true</property>
+                                                              </object>
+                                                            </child>
+                                                            <child>
+                                                              <object class="GtkLabel">
+                                                                <property name="label">Change Cover…</property>
+                                                                <property name="valign">start</property>
+                                                                <property name="vexpand">true</property>
+                                                                <style>
+                                                                  <class name="caption-heading" />
+                                                                </style>
+                                                              </object>
+                                                            </child>
+                                                          </object>
+                                                        </child>
                                                       </object>
                                                     </property>
                                                   </object>
@@ -249,14 +309,20 @@
                                               </object>
                                             </child>
                                             <child>
+                                              <!-- DnD zona visine omota (novi album); tekst centriran -->
                                               <object class="GtkBox" id="album_info_box">
                                                 <property name="orientation">vertical</property>
                                                 <property name="hexpand">true</property>
-                                                <property name="valign">center</property>
-                                                <property name="spacing">4</property>
+                                                <property name="valign">fill</property>
                                                 <style>
                                                   <class name="album-header-dnd" />
                                                 </style>
+                                                <child>
+                                                  <object class="GtkBox">
+                                                    <property name="orientation">vertical</property>
+                                                    <property name="spacing">4</property>
+                                                    <property name="valign">center</property>
+                                                    <property name="vexpand">true</property>
                                                 <child>
                                                   <object class="GtkLabel" id="album_title_label">
                                                     <property name="halign">start</property>
@@ -291,30 +357,6 @@
                                                     </style>
                                                   </object>
                                                 </child>
-                                                <child>
-                                                  <object class="GtkBox">
-                                                    <property name="orientation">horizontal</property>
-                                                    <property name="spacing">6</property>
-                                                    <property name="margin-top">10</property>
-                                                    <child>
-                                                      <object class="GtkButton">
-                                                        <property name="label">Edit Album…</property>
-                                                        <property name="action-name">win.edit-album</property>
-                                                      </object>
-                                                    </child>
-                                                    <child>
-                                                      <object class="GtkButton">
-                                                        <property name="label">MusicBrainz…</property>
-                                                        <property name="action-name">win.musicbrainz</property>
-                                                      </object>
-                                                    </child>
-                                                    <child>
-                                                      <object class="GtkMenuButton">
-                                                        <property name="icon-name">view-more-symbolic</property>
-                                                        <property name="tooltip-text">More Album Tools</property>
-                                                        <property name="menu-model">tools_menu</property>
-                                                      </object>
-                                                    </child>
                                                   </object>
                                                 </child>
                                               </object>
@@ -322,22 +364,51 @@
                                           </object>
                                         </child>
 
-                                        <!-- Numere (redovi se grade u kodu: window::track_list) -->
                                         <child>
-                                          <object class="GtkListBox" id="track_list">
-                                            <property name="selection-mode">none</property>
-                                            <property name="valign">start</property>
+                                          <object class="GtkSeparator" />
+                                        </child>
+                                        <!-- Akcije albuma: Tags / Files -->
+                                        <child>
+                                          <object class="GtkBox" id="actions_top">
+                                            <property name="orientation">vertical</property>
                                             <style>
-                                              <class name="boxed-list" />
-                                              <class name="track-list" />
+                                              <class name="album-actions" />
                                             </style>
+                                          </object>
+                                        </child>
+                                          </object>
+                                        </child>
+
+                                        <!-- Kartica numera: uvek vidljiva, skroluje se iznutra
+                                             (redovi se grade u kodu: window::track_list) -->
+                                        <child>
+                                          <object class="GtkFrame">
+                                            <property name="vexpand">true</property>
+                                            <style>
+                                              <class name="card" />
+                                              <class name="view" />
+                                            </style>
+                                            <property name="child">
+                                              <object class="GtkScrolledWindow">
+                                                <property name="hscrollbar-policy">never</property>
+                                                <property name="vexpand">true</property>
+                                                <property name="child">
+                                                  <object class="GtkListBox" id="track_list">
+                                                    <property name="selection-mode">none</property>
+                                                    <property name="valign">start</property>
+                                                    <property name="show-separators">true</property>
+                                                    <style>
+                                                      <class name="track-list" />
+                                                    </style>
+                                                  </object>
+                                                </property>
+                                              </object>
+                                            </property>
                                           </object>
                                         </child>
                                       </object>
                                     </child>
                                   </object>
-                                </property>
-                              </object>
                             </property>
                           </object>
                         </child>
@@ -440,25 +511,6 @@
       <item>
         <attribute name="label" translatable="yes">Open F_iles…</attribute>
         <attribute name="action">win.open-files</attribute>
-      </item>
-    </section>
-  </menu>
-
-  <menu id="tools_menu">
-    <section>
-      <item>
-        <attribute name="label" translatable="yes">_Rename Files…</attribute>
-        <attribute name="action">win.rename</attribute>
-      </item>
-      <item>
-        <attribute name="label" translatable="yes">_Tags from Filenames…</attribute>
-        <attribute name="action">win.tags-from-filenames</attribute>
-      </item>
-    </section>
-    <section>
-      <item>
-        <attribute name="label" translatable="yes">_Close Album</attribute>
-        <attribute name="action">win.close-album</attribute>
       </item>
     </section>
   </menu>

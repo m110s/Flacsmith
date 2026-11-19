@@ -1,3 +1,4 @@
+mod action_bar;
 mod convert;
 mod dialogs;
 mod imp;
@@ -28,6 +29,7 @@ impl FlacsmithWindow {
 
     fn setup_callbacks(&self) {
         self.setup_actions();
+        self.setup_action_bar();
         self.imp()
             .session
             .set_require_hires(AppSettings::load().require_hires_conversion);
@@ -919,6 +921,18 @@ impl FlacsmithWindow {
         self.update_actions();
     }
 
+    /// Posle Apply u dijalogu: izmene su u albumu, ali još nisu u fajlovima —
+    /// toast to kaže i nudi Save (isto što i traka na dnu / Ctrl+S).
+    fn toast_unsaved(&self, msg: &str) {
+        let toast = adw::Toast::new(&format!("{msg} — not saved yet"));
+        if self.imp().session.is_dirty() && !self.imp().session.needs_conversion() {
+            toast.set_button_label(Some("Save"));
+            toast.set_action_name(Some("win.save"));
+        }
+        toast.set_timeout(5);
+        self.imp().toast_overlay.add_toast(toast);
+    }
+
     fn save(&self) {
         self.save_then(|_| {});
     }
@@ -1499,6 +1513,9 @@ impl FlacsmithWindow {
         });
 
         editor.dialog.close();
+        if self.imp().session.is_dirty() {
+            self.toast_unsaved("Album tags changed");
+        }
     }
 
     fn open_cover_chooser(&self) {
@@ -1621,124 +1638,101 @@ impl FlacsmithWindow {
         }
     }
 
-    /// Osvježi preview listu u Lookup panelu — prikazuje šta bi parse_filename_tags izvukao.
+    /// Tags from Filenames: pregled = tačno ono što će Apply uraditi (`plan_from_filenames`),
+    /// sažetak iznad liste, Apply aktivan samo kad ima stvarnih izmena.
     fn update_lookup_preview(&self) {
         let imp = self.imp();
-        let lp = match imp.lookup_panel.borrow().clone() {
-            Some(lp) => lp,
-            None => return,
+        let Some(lp) = imp.lookup_panel.borrow().clone() else {
+            return;
         };
         let only_empty = lp.only_empty_switch.is_active();
         let pattern = lookup_selected_pattern(&lp);
+        let plans = plan_from_filenames(&imp.session.files(), &pattern, only_empty);
 
         while let Some(child) = lp.preview_list.first_child() {
             lp.preview_list.remove(&child);
         }
-
-        let files = imp.session.files();
-        for file in files.iter() {
-            let stem = file
-                .path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("");
-            let parsed = parse_filename_for(&pattern, stem);
-
-            // Prikaži samo fajlove gdje nešto možemo popuniti.
-            let will_fill_track = parsed.track_number.is_some()
-                && (!only_empty || file.track_number.is_none());
-            let will_fill_artist = parsed.artist.is_some()
-                && (!only_empty || file.artist.as_ref().map(|s| s.is_empty()).unwrap_or(true));
-            let will_fill_title = parsed.title.is_some()
-                && (!only_empty || file.title.as_ref().map(|s| s.is_empty()).unwrap_or(true));
-            let will_fill_disc = parsed.disc_number.is_some()
-                && (!only_empty || file.disc_number.is_none());
-
-            let mut parts: Vec<String> = Vec::new();
-            if will_fill_disc {
-                parts.push(format!("disc {}", parsed.disc_number.unwrap()));
-            }
-            if will_fill_track {
-                parts.push(format!("track {}", parsed.track_number.unwrap()));
-            }
-            if will_fill_artist {
-                parts.push(format!("artist: {}", parsed.artist.as_deref().unwrap_or("")));
-            }
-            if will_fill_title {
-                parts.push(format!("title: {}", parsed.title.as_deref().unwrap_or("")));
-            }
-
-            // Ime fajla; podnaslov = šta će biti popunjeno (ili "No changes").
+        for plan in &plans {
             let row = adw::ActionRow::new();
             row.set_use_markup(false);
-            row.set_title(&file.filename);
-            if parts.is_empty() {
-                row.set_subtitle("No changes");
+            row.set_title(&plan.filename);
+            if !plan.changes.is_empty() {
+                row.set_subtitle(&plan.changes.join(" · "));
+            } else if !plan.blocked.is_empty() {
+                row.set_subtitle(&format!(
+                    "Kept — already tagged ({})",
+                    plan.blocked.join(" · ")
+                ));
                 row.add_css_class("dim-label");
             } else {
-                row.set_subtitle(&parts.join(" · "));
+                row.set_subtitle("No changes");
+                row.add_css_class("dim-label");
             }
             lp.preview_list.append(&row);
         }
+
+        let changing = plans.iter().filter(|p| !p.changes.is_empty()).count();
+        let kept = plans
+            .iter()
+            .filter(|p| p.changes.is_empty() && !p.blocked.is_empty())
+            .count();
+        let tracks = |n: usize| format!("{n} track{}", if n == 1 { "" } else { "s" });
+        let status = if changing > 0 {
+            let mut t = format!("{} will change", tracks(changing));
+            if kept > 0 {
+                t.push_str(&format!(" · {} kept because already tagged", tracks(kept)));
+            }
+            t
+        } else if kept > 0 {
+            format!(
+                "Nothing to change — {} already tagged. Turn off “Only Fill Empty Tags” to replace their tags.",
+                tracks(kept)
+            )
+        } else {
+            "Nothing to change — the file names already match the tags, or don't fit this pattern."
+                .to_string()
+        };
+        lp.status_label.set_text(&status);
+        lp.apply_btn.set_sensitive(changing > 0);
     }
 
-    /// Primjeni tagove parsirane iz imena fajlova na sve učitane fajlove.
+    /// Primeni plan iz imena fajlova (pending do Save).
     fn apply_lookup_from_filenames(&self) {
         let imp = self.imp();
-        let lp = match imp.lookup_panel.borrow().clone() {
-            Some(lp) => lp,
-            None => return,
+        let Some(lp) = imp.lookup_panel.borrow().clone() else {
+            return;
         };
         let only_empty = lp.only_empty_switch.is_active();
         let pattern = lookup_selected_pattern(&lp);
-
-        let changed = imp.session.edit(|files| {
-        let mut changed = 0u32;
-        for file in files.iter_mut() {
-            let stem = file
-                .path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("");
-            let parsed = parse_filename_for(&pattern, stem);
-            let mut any = false;
-
-            if let Some(v) = parsed.disc_number {
-                if !only_empty || file.disc_number.is_none() {
-                    file.disc_number = Some(v);
-                    any = true;
+        let plans = plan_from_filenames(&imp.session.files(), &pattern, only_empty);
+        let changed = plans.iter().filter(|p| !p.changes.is_empty()).count();
+        if changed > 0 {
+            imp.session.edit(|files| {
+                for plan in &plans {
+                    if let Some(f) = files.iter_mut().find(|f| f.id == plan.id) {
+                        let set = &plan.set;
+                        if set.disc_number.is_some() {
+                            f.disc_number = set.disc_number;
+                        }
+                        if set.track_number.is_some() {
+                            f.track_number = set.track_number;
+                        }
+                        if set.artist.is_some() {
+                            f.artist = set.artist.clone();
+                        }
+                        if set.title.is_some() {
+                            f.title = set.title.clone();
+                        }
+                    }
                 }
-            }
-            if let Some(v) = parsed.track_number {
-                if !only_empty || file.track_number.is_none() {
-                    file.track_number = Some(v);
-                    any = true;
-                }
-            }
-            if let Some(v) = parsed.artist.clone() {
-                if !only_empty || file.artist.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
-                    file.artist = Some(v);
-                    any = true;
-                }
-            }
-            if let Some(v) = parsed.title.clone() {
-                if !only_empty || file.title.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
-                    file.title = Some(v);
-                    any = true;
-                }
-            }
-            if any {
-                changed += 1;
-            }
+            });
         }
-        changed
-        });
-
         lp.dialog.close();
-        let msg = format!("Filled tags for {} file(s) from filenames", changed);
-        let toast = adw::Toast::new(&msg);
-        toast.set_timeout(3);
-        imp.toast_overlay.add_toast(toast);
+        self.toast_unsaved(&format!(
+            "Filled tags for {} track{} from file names",
+            changed,
+            if changed == 1 { "" } else { "s" }
+        ));
     }
 
     // ── MusicBrainz Online Lookup ─────────────────────────────────────────────
@@ -1766,7 +1760,6 @@ impl FlacsmithWindow {
         while let Some(c) = op.results_list.first_child() {
             op.results_list.remove(&c);
         }
-        op.results_list.set_visible(false);
         imp.mb_results.borrow_mut().clear();
         imp.mb_detail.replace(None);
         op.apply_btn.set_sensitive(false);
@@ -1791,7 +1784,6 @@ impl FlacsmithWindow {
         while let Some(c) = op.results_list.first_child() {
             op.results_list.remove(&c);
         }
-        op.results_list.set_visible(false);
         imp.mb_results.borrow_mut().clear();
         imp.mb_detail.replace(None);
         imp.mb_detail_cache.borrow_mut().clear();
@@ -1835,14 +1827,27 @@ impl FlacsmithWindow {
                 op.status_label.set_text("No matching releases found.");
             }
             Ok(list) => {
-                op.results_list.set_visible(true);
-                op.status_label
-                    .set_text(&format!("{} result(s). Select one to load tracks.", list.len()));
+                // Izdanja sa istim brojem numera kao naš album dobijaju ✓.
+                let ours = imp.session.files().len() as u32;
+                let matching = list.iter().filter(|r| r.track_count == Some(ours)).count();
+                op.status_label.set_text(&format!(
+                    "{} release{} · {} with {} tracks like your album (✓). Double-click to preview.",
+                    list.len(),
+                    if list.len() == 1 { "" } else { "s" },
+                    matching,
+                    ours
+                ));
                 for (i, r) in list.iter().enumerate() {
                     let row = adw::ActionRow::new();
                     row.set_title(&glib::markup_escape_text(&r.title));
                     row.set_subtitle(&glib::markup_escape_text(&r.summary()));
                     row.set_activatable(true);
+                    if r.track_count == Some(ours) {
+                        let ok = gtk::Image::from_icon_name("object-select-symbolic");
+                        ok.add_css_class("success");
+                        ok.set_tooltip_text(Some("Same number of tracks as your album"));
+                        row.add_suffix(&ok);
+                    }
 
                     // Suffix: dugme za pregled svih tagova izdanja (popup).
                     let preview_btn = gtk::Button::from_icon_name("view-reveal-symbolic");
@@ -2014,10 +2019,22 @@ impl FlacsmithWindow {
         });
 
         op.dialog.close();
-        let msg = format!("Filled tags for {} file(s) from MusicBrainz", changed);
-        let toast = adw::Toast::new(&msg);
-        toast.set_timeout(3);
-        imp.toast_overlay.add_toast(toast);
+        if changed == 0 {
+            // Bez izmena — reci zašto, umesto "Filled tags for 0 tracks".
+            let toast = adw::Toast::new(if only_empty {
+                "No tags changed — the album is already tagged (turn off “Only Fill Empty Tags” to replace)"
+            } else {
+                "No tags changed — the album already has these tags"
+            });
+            toast.set_timeout(6);
+            self.imp().toast_overlay.add_toast(toast);
+            return;
+        }
+        self.toast_unsaved(&format!(
+            "Filled tags for {} track{} from MusicBrainz",
+            changed,
+            if changed == 1 { "" } else { "s" }
+        ));
     }
 
     /// Preuzmi detalje izabranog izdanja, keširaj ih (mb_detail + Apply) i otvori preview.
@@ -2081,17 +2098,48 @@ impl FlacsmithWindow {
 
         let dialog = adw::Dialog::new();
         dialog.set_title(&detail.release.title);
-        dialog.set_content_width(800);
-        dialog.set_content_height(860);
+        // Jedini širi dijalog: dve kolone (MusicBrainz | vaši fajlovi) — šira
+        // od ostalih koliko prozor dozvoljava, iste visine.
+        let (_, h) = self.dialog_size();
+        dialog.set_content_width((self.width() - 48).clamp(640, 960));
+        dialog.set_content_height(h);
 
-        // Pregled izdanja: standardni headerbar sa dugmetom za zatvaranje.
+        // Close (nazad na listu izdanja) levo, Apply (ovo izdanje) desno.
         let tv = adw::ToolbarView::new();
         let header = adw::HeaderBar::new();
+        header.set_show_start_title_buttons(false);
+        header.set_show_end_title_buttons(false);
         header.set_title_widget(Some(&adw::WindowTitle::new(
             &detail.release.title,
             &detail.release.artist,
         )));
+        let close_btn = gtk::Button::with_mnemonic("_Close");
+        let apply_btn = gtk::Button::with_mnemonic("_Apply");
+        apply_btn.add_css_class("suggested-action");
+        apply_btn.set_tooltip_text(Some("Fill the album's tags from this release"));
+        header.pack_start(&close_btn);
+        header.pack_end(&apply_btn);
         tv.add_top_bar(&header);
+        close_btn.connect_clicked(glib::clone!(
+            #[weak]
+            dialog,
+            move |_| {
+                dialog.close();
+            }
+        ));
+        // Apply: baš ovo izdanje → pending izmene; zatvara pregled i MusicBrainz dijalog.
+        let applied = detail.clone();
+        apply_btn.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            #[weak]
+            dialog,
+            move |_| {
+                window.imp().mb_detail.replace(Some(applied.clone()));
+                dialog.close();
+                window.mb_apply();
+            }
+        ));
 
         let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
         body.set_margin_top(16);
@@ -2576,6 +2624,68 @@ fn lookup_selected_pattern(lp: &imp::LookupPanel) -> String {
         .unwrap_or_else(|| "Auto-detect".to_string())
 }
 
+/// Šta Tags from Filenames radi za jednu numeru.
+#[derive(Debug, Clone, Default)]
+struct NamePlan {
+    id: u64,
+    filename: String,
+    /// Polja koja se postavljaju (samo ona koja se stvarno menjaju).
+    set: FilenameTagResult,
+    /// Opis izmena za pregled ("title: Staro → Novo").
+    changes: Vec<String>,
+    /// Izmene koje "Only Fill Empty Tags" zadržava (polje već ima vrednost).
+    blocked: Vec<String>,
+}
+
+/// Plan popunjavanja tagova iz imena fajlova — isti za pregled i za Apply.
+/// Vrednost jednaka postojećoj nije izmena; sa `only_empty` popunjena polja ostaju.
+fn plan_from_filenames(files: &[AudioFile], pattern: &str, only_empty: bool) -> Vec<NamePlan> {
+    fn text(o: &Option<String>) -> Option<String> {
+        o.as_ref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    }
+    fn describe(field: &str, old: Option<String>, new: &str) -> String {
+        match old {
+            Some(o) => format!("{field}: {o} → {new}"),
+            None => format!("{field}: {new}"),
+        }
+    }
+    files
+        .iter()
+        .filter(|f| f.cue_track.is_none())
+        .map(|f| {
+            let stem = f.path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let parsed = parse_filename_for(pattern, stem);
+            let mut plan = NamePlan { id: f.id, filename: f.filename.clone(), ..Default::default() };
+            let mut consider = |field: &str, old: Option<String>, new: Option<String>| -> bool {
+                let Some(new) = new else { return false };
+                if old.as_deref() == Some(new.as_str()) {
+                    return false;
+                }
+                if only_empty && old.is_some() {
+                    plan.blocked.push(describe(field, old, &new));
+                    return false;
+                }
+                plan.changes.push(describe(field, old, &new));
+                true
+            };
+            let num = |n: Option<u32>| n.map(|n| n.to_string());
+            if consider("disc", num(f.disc_number), num(parsed.disc_number)) {
+                plan.set.disc_number = parsed.disc_number;
+            }
+            if consider("track", num(f.track_number), num(parsed.track_number)) {
+                plan.set.track_number = parsed.track_number;
+            }
+            if consider("artist", text(&f.artist), text(&parsed.artist)) {
+                plan.set.artist = text(&parsed.artist);
+            }
+            if consider("title", text(&f.title), text(&parsed.title)) {
+                plan.set.title = text(&parsed.title);
+            }
+            plan
+        })
+        .collect()
+}
+
 /// Parsiraj stem prema izabranom obrascu. "Auto-detect" koristi heuristiku;
 /// inače se primenjuje konkretan pattern (npr. "%n_%t").
 fn parse_filename_for(pattern_label: &str, stem: &str) -> FilenameTagResult {
@@ -2813,5 +2923,58 @@ pub(crate) fn format_file_size(bytes: u64) -> String {
         format!("{:.1} KB", bytes as f64 / KB as f64)
     } else {
         format!("{} B", bytes)
+    }
+}
+
+#[cfg(test)]
+mod name_plan_tests {
+    use super::*;
+
+    fn track(name: &str, n: u32, title: Option<&str>) -> AudioFile {
+        let path = PathBuf::from(format!("/nonexistent/album/{name}"));
+        AudioFile {
+            id: n as u64 + 9_000_000,
+            filename: name.into(),
+            path,
+            sample_rate: 44100,
+            bit_depth: 16,
+            bitrate_kbps: None,
+            codec: "FLAC".into(),
+            lossless: true,
+            file_size: 1,
+            total_ms: 1000,
+            title: title.map(Into::into),
+            track_number: Some(n),
+            artist: None,
+            album: None,
+            album_artist: None,
+            year: None,
+            genre: None,
+            total_tracks: None,
+            disc_number: None,
+            disc_total: None,
+            compilation: false,
+            has_embedded_cover: false,
+            cue_track: None,
+        }
+    }
+
+    #[test]
+    fn wrong_titles_are_kept_with_only_empty_and_replaced_without() {
+        let files = vec![
+            track("01 - Total Eclipse of the Heart.flac", 1, Some("It's a Heartache")),
+            track("02 - Holding Out for a Hero.flac", 2, None),
+            track("03 - Here She Comes.flac", 3, Some("Here She Comes")),
+        ];
+        let on = plan_from_filenames(&files, "Auto-detect", true);
+        assert!(on[0].changes.is_empty());
+        assert_eq!(on[0].blocked, vec!["title: It's a Heartache → Total Eclipse of the Heart"]);
+        assert_eq!(on[1].changes, vec!["title: Holding Out for a Hero"]);
+        // Ista vrednost nije izmena.
+        assert!(on[2].changes.is_empty() && on[2].blocked.is_empty());
+
+        let off = plan_from_filenames(&files, "Auto-detect", false);
+        assert_eq!(off[0].set.title.as_deref(), Some("Total Eclipse of the Heart"));
+        assert_eq!(off.iter().filter(|p| !p.changes.is_empty()).count(), 2);
     }
 }

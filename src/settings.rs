@@ -130,6 +130,9 @@ pub struct AppSettings {
     /// Online Lookup: popuni samo prazna polja (pamti poslednje stanje slidera).
     #[serde(default = "default_true")]
     pub mb_only_fill_empty: bool,
+    /// Tags from Filenames: popuni samo prazna polja (pamti poslednje stanje).
+    #[serde(default = "default_true")]
+    pub names_only_fill_empty: bool,
     /// Online Lookup: popuni i naslove numera po broju (pamti poslednje stanje slidera).
     #[serde(default = "default_true")]
     pub mb_set_track_titles: bool,
@@ -158,6 +161,7 @@ impl Default for AppSettings {
             preserve_tag_categories: default_preserve_tags(),
             mb_only_fill_empty: true,
             mb_set_track_titles: true,
+            names_only_fill_empty: true,
             keep_unconverted_in_list: false,
             browser_path: None,
             require_hires_conversion: true,

@@ -59,8 +59,9 @@ impl FlacsmithWindow {
 
         let dialog = adw::Dialog::new();
         dialog.set_title("Convert");
-        dialog.set_content_width(560);
-        dialog.set_content_height(720);
+        let (w, h) = self.dialog_size();
+        dialog.set_content_width(w);
+        dialog.set_content_height(h);
 
         let toolbar = adw::ToolbarView::new();
         let header = adw::HeaderBar::new();

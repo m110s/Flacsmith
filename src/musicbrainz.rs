@@ -112,7 +112,7 @@ fn join_artist_credit(credit: &Value) -> String {
 /// Minimalni razmak između dva zahteva (MusicBrainz limit je ~1 zahtev/sek po IP-u).
 const MIN_INTERVAL: Duration = Duration::from_millis(1100);
 /// Ukupan broj pokušaja za privremene greške (503/502/504/429, mrežne greške).
-const MAX_ATTEMPTS: usize = 4;
+const MAX_ATTEMPTS: usize = 3;
 /// Pauze pre 2., 3. i 4. pokušaja (ako server ne pošalje `Retry-After`).
 const BACKOFF: [Duration; 3] = [
     Duration::from_secs(1),
@@ -122,7 +122,7 @@ const BACKOFF: [Duration; 3] = [
 /// Gornja granica za `Retry-After` — da UI ne čeka predugo.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);
 /// Timeout jednog HTTP zahteva.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Trenutak poslednjeg zahteva (deljeno između pretrage i preview-a).
 static LAST_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
@@ -160,6 +160,7 @@ fn send(req: ureq::Request) -> Result<String, String> {
     let mut attempt = 0;
     loop {
         throttle();
+        let reason;
         let wait = match req.clone().call() {
             Ok(resp) => {
                 return resp
@@ -181,20 +182,31 @@ fn send(req: ureq::Request) -> Result<String, String> {
                     .header("Retry-After")
                     .and_then(|v| v.trim().parse::<u64>().ok())
                     .map(Duration::from_secs);
+                reason = format!("HTTP {code}");
                 retry_after
                     .unwrap_or(BACKOFF[attempt.min(BACKOFF.len() - 1)])
                     .min(MAX_RETRY_AFTER)
             }
             Err(ureq::Error::Transport(t)) => {
+                reason = t.to_string();
                 if attempt + 1 >= MAX_ATTEMPTS {
-                    return Err(format!("Network error: {}", t));
+                    eprintln!("MusicBrainz: giving up: {}", t);
+                    return Err(match t.kind() {
+                        ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed => {
+                            "Can't reach MusicBrainz — check your internet connection".into()
+                        }
+                        _ => "MusicBrainz is not responding — the server is probably busy, \
+                              please try again in a few minutes"
+                            .into(),
+                    });
                 }
                 BACKOFF[attempt.min(BACKOFF.len() - 1)]
             }
         };
         eprintln!(
-            "MusicBrainz: attempt {} failed, retrying in {:?}",
+            "MusicBrainz: attempt {} failed ({}), retrying in {:?}",
             attempt + 1,
+            reason,
             wait
         );
         std::thread::sleep(wait);
@@ -426,5 +438,16 @@ mod tests {
         let (url, h) = serve(vec![404]);
         assert_eq!(get(&url).unwrap_err(), "Server returned HTTP 404");
         h.join().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod live_probe {
+    #[test]
+    #[ignore]
+    fn live_search() {
+        let t = std::time::Instant::now();
+        let r = super::search_releases("Greatest Hits", "Bonnie Tyler", 25);
+        eprintln!("{:?} in {:?}", r.as_ref().map(|v| v.len()), t.elapsed());
     }
 }

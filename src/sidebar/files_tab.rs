@@ -104,11 +104,14 @@ pub fn create_files_tab(
 
 /// Zaglavlje: ikonica + putanja. Osvežavanje je automatsko (file monitor), F5 i dalje radi.
 fn create_browser_header() -> (GtkBox, Label) {
+    // Ista visina kao zaglavlje Bookmarks kartice (6 + 34 + 6 = 46 px) — da diše
+    // i da obe kartice izgledaju isto.
     let header_box = GtkBox::new(Orientation::Horizontal, 8);
-    header_box.set_margin_top(8);
-    header_box.set_margin_bottom(8);
+    header_box.set_margin_top(6);
+    header_box.set_margin_bottom(6);
     header_box.set_margin_start(10);
     header_box.set_margin_end(8);
+    header_box.set_height_request(34);
 
     let folder_icon = gtk::Image::from_icon_name("folder-symbolic");
     folder_icon.add_css_class("accent");
