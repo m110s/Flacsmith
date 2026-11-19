@@ -1,4 +1,5 @@
 mod convert;
+mod dialogs;
 mod imp;
 mod track_list;
 
@@ -36,7 +37,6 @@ impl FlacsmithWindow {
         self.setup_album_header_dnd();
         self.setup_files_tab();
         self.setup_cover();
-        self.setup_editor_panel();
         self.on_files_changed();
         self.update_cover_display();
     }
@@ -58,10 +58,10 @@ impl FlacsmithWindow {
         action("convert", Self::show_convert_dialog);
         action("save", Self::save);
         action("revert", |w| w.imp().session.revert());
-        action("edit-album", |w| w.toggle_panel("tag-edit"));
-        action("musicbrainz", |w| w.toggle_panel("online-lookup"));
-        action("rename", |w| w.toggle_panel("file-edit"));
-        action("tags-from-filenames", |w| w.toggle_panel("tags-from-files"));
+        action("edit-album", Self::show_edit_album_dialog);
+        action("musicbrainz", Self::show_musicbrainz_dialog);
+        action("rename", Self::show_rename_dialog);
+        action("tags-from-filenames", Self::show_tags_from_filenames_dialog);
         action("close-album", Self::close_album);
 
         if let Some(app) = self.application() {
@@ -148,10 +148,16 @@ impl FlacsmithWindow {
         );
         dialog.add_response("cancel", "_Cancel");
         dialog.add_response("discard", "_Discard");
-        dialog.add_response("save", "_Save");
         dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
-        dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("save"));
+        if self.imp().session.needs_conversion() {
+            // Zaključan format se ne snima — izmene bi otišle samo u konverziju.
+            dialog.set_body("The album has changes that are applied only when converting. They will be lost.");
+            dialog.set_default_response(Some("cancel"));
+        } else {
+            dialog.add_response("save", "_Save");
+            dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+            dialog.set_default_response(Some("save"));
+        }
         dialog.set_close_response("cancel");
         dialog.connect_response(
             None,
@@ -482,10 +488,7 @@ impl FlacsmithWindow {
         imp.content_stack
             .set_visible_child_name(if empty { "empty" } else { "files" });
         if empty {
-            // Paneli (privremeni) nemaju šta da prikažu.
-            if let Some(e) = imp.editor.borrow().as_ref() {
-                e.split.set_show_sidebar(false);
-            }
+            self.close_tool_dialogs();
         }
         self.update_album_header();
         match imp.session.lock_message() {
@@ -924,7 +927,8 @@ impl FlacsmithWindow {
     /// `then` se poziva posle uspešnog upisa.
     fn save_then(&self, then: impl Fn(&Self) + 'static) {
         let imp = self.imp();
-        if imp.saving.get() {
+        // Zaključan format (WAV, CUE, Hi-Res…) se ne taguje — samo konverzija.
+        if imp.saving.get() || imp.session.needs_conversion() {
             return;
         }
         let files: Vec<AudioFile> = imp.session.files().clone();
@@ -1210,694 +1214,6 @@ impl FlacsmithWindow {
 
     }
 
-    /// Pravi slide-in panel koji sadrži dve stranice: "tag-edit" i "file-edit".
-    fn setup_editor_panel(&self) {
-        let imp = self.imp();
-
-        let overlay = adw::OverlaySplitView::new();
-        overlay.set_sidebar_position(gtk::PackType::End);
-        overlay.set_collapsed(true);
-        overlay.set_show_sidebar(false);
-        overlay.set_sidebar_width_fraction(1.0);
-        overlay.set_min_sidebar_width(360.0);
-        overlay.set_max_sidebar_width(100000.0);
-
-        let toast = imp.toast_overlay.get();
-        if let Some(page) = toast.parent().and_downcast::<adw::NavigationPage>() {
-            page.set_child(None::<&gtk::Widget>);
-            overlay.set_content(Some(&toast));
-            page.set_child(Some(&overlay));
-        }
-
-        // GtkStack kao sidebar — prebacuje između tag-edit i file-edit stranica.
-        let panel_stack = gtk::Stack::new();
-        panel_stack.set_transition_type(gtk::StackTransitionType::None);
-
-        // ── TAG EDIT stranica ──────────────────────────────────────────────────
-        let tag_toolbar = adw::ToolbarView::new();
-        let tag_header = adw::HeaderBar::new();
-        tag_header.set_show_end_title_buttons(false);
-        tag_header.set_show_start_title_buttons(false);
-        tag_header.set_title_widget(Some(&adw::WindowTitle::new("Tag Edit", "")));
-        let tag_close_btn = gtk::Button::with_label("Close");
-        tag_close_btn.add_css_class("flat");
-        tag_close_btn.add_css_class("close-edit-btn");
-        tag_close_btn.set_tooltip_text(Some("Close editor"));
-        tag_header.pack_end(&tag_close_btn);
-        tag_toolbar.add_top_bar(&tag_header);
-
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 18);
-        body.set_margin_top(18);
-        body.set_margin_bottom(18);
-        body.set_margin_start(18);
-        body.set_margin_end(18);
-
-        let album_group = adw::PreferencesGroup::new();
-        album_group.set_title("Album");
-        let album_row = adw::EntryRow::new();
-        album_row.set_title("Album");
-        let artist_row = adw::EntryRow::new();
-        artist_row.set_title("Album Artist");
-        let year_row = adw::EntryRow::new();
-        year_row.set_title("Year");
-        let genre_row = adw::EntryRow::new();
-        genre_row.set_title("Genre");
-        let total_tracks_row = adw::EntryRow::new();
-        total_tracks_row.set_title("Total tracks");
-        total_tracks_row.set_input_purpose(gtk::InputPurpose::Digits);
-        let disc_total_row = adw::EntryRow::new();
-        disc_total_row.set_title("Total discs");
-        disc_total_row.set_input_purpose(gtk::InputPurpose::Digits);
-        album_group.add(&album_row);
-        album_group.add(&artist_row);
-        album_group.add(&year_row);
-        album_group.add(&genre_row);
-        album_group.add(&total_tracks_row);
-        album_group.add(&disc_total_row);
-        for row in [
-            &album_row,
-            &artist_row,
-            &year_row,
-            &genre_row,
-            &total_tracks_row,
-            &disc_total_row,
-        ] {
-            add_select_all_on_focus(row);
-        }
-
-        let va_switch = adw::SwitchRow::new();
-        va_switch.set_title("Various Artists");
-        va_switch.set_subtitle("Compilation — set per-track artists below");
-        album_group.add(&va_switch);
-
-        let clean_tags_switch = adw::SwitchRow::new();
-        clean_tags_switch.set_title("Remove all other tags");
-        clean_tags_switch.set_subtitle(
-            "On write, keep only standard tags (delete composer, comment, encoder…)",
-        );
-        clean_tags_switch.set_active(AppSettings::load().clean_foreign_tags);
-        album_group.add(&clean_tags_switch);
-        clean_tags_switch.connect_active_notify(|sw| {
-            let mut s = AppSettings::load();
-            s.clean_foreign_tags = sw.is_active();
-            let _ = s.save();
-        });
-
-        let tracks_heading = gtk::Label::new(Some("Tracks"));
-        tracks_heading.set_halign(gtk::Align::Start);
-        tracks_heading.add_css_class("heading");
-
-        let tracks_list = gtk::ListBox::new();
-        tracks_list.set_selection_mode(gtk::SelectionMode::None);
-        tracks_list.set_show_separators(true);
-
-        let tracks_scroll = gtk::ScrolledWindow::new();
-        tracks_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
-        tracks_scroll.set_vexpand(true);
-        tracks_scroll.set_child(Some(&tracks_list));
-
-        let tracks_frame = gtk::Frame::new(None);
-        tracks_frame.add_css_class("card");
-        tracks_frame.add_css_class("view");
-        tracks_frame.set_vexpand(true);
-        tracks_frame.set_child(Some(&tracks_scroll));
-
-        body.append(&album_group);
-        body.append(&tracks_heading);
-        body.append(&tracks_frame);
-        tag_toolbar.set_content(Some(&body));
-
-        let tag_bottom = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        tag_bottom.set_margin_top(12);
-        tag_bottom.set_margin_bottom(12);
-        tag_bottom.set_margin_start(12);
-        tag_bottom.set_margin_end(12);
-        tag_bottom.set_homogeneous(true);
-        let reset_btn = gtk::Button::with_label("Reset Tags");
-        reset_btn.add_css_class("destructive-action");
-        let apply_btn = gtk::Button::with_label("Apply Tags");
-        apply_btn.add_css_class("suggested-action");
-        tag_bottom.append(&reset_btn);
-        tag_bottom.append(&apply_btn);
-        tag_toolbar.add_bottom_bar(&tag_bottom);
-
-        panel_stack.add_named(&tag_toolbar, Some("tag-edit"));
-
-        // ── FILE EDIT stranica ─────────────────────────────────────────────────
-        let file_toolbar = adw::ToolbarView::new();
-        let file_header = adw::HeaderBar::new();
-        file_header.set_show_end_title_buttons(false);
-        file_header.set_show_start_title_buttons(false);
-        file_header.set_title_widget(Some(&adw::WindowTitle::new("File Edit", "")));
-        let file_close_btn = gtk::Button::with_label("Close");
-        file_close_btn.add_css_class("flat");
-        file_close_btn.add_css_class("close-edit-btn");
-        file_close_btn.set_tooltip_text(Some("Close editor"));
-        file_header.pack_end(&file_close_btn);
-        file_toolbar.add_top_bar(&file_header);
-
-        let file_body = gtk::Box::new(gtk::Orientation::Vertical, 18);
-        file_body.set_margin_top(18);
-        file_body.set_margin_bottom(18);
-        file_body.set_margin_start(18);
-        file_body.set_margin_end(18);
-
-        // Pattern sekcija.
-        let pattern_group = adw::PreferencesGroup::new();
-        pattern_group.set_title("File Name Pattern");
-        pattern_group.set_description(Some(
-            "%n = track number  •  %t = title  •  %a = artist  •  %d = disc",
-        ));
-
-        let pattern_strings = gtk::StringList::new(&[
-            "%n - %t",
-            "%n. %t",
-            "%n - %a - %t",
-            "%n. %a - %t",
-            "%t",
-            "%d-%n - %t",
-            "%d.%n. %t",
-            "%d.%n. %a - %t",
-        ]);
-        let pattern_combo = adw::ComboRow::new();
-        pattern_combo.set_title("Pattern");
-        pattern_combo.set_model(Some(&pattern_strings));
-        pattern_group.add(&pattern_combo);
-
-        // Preview heading + lista — kako će UČITANE pesme izgledati nakon preimenovanja.
-        // Bez card/separatora: pesme jedna ispod druge na pozadini panela.
-        let preview_heading = gtk::Label::new(Some("Preview"));
-        preview_heading.set_halign(gtk::Align::Start);
-        preview_heading.add_css_class("heading");
-
-        let preview_list = gtk::ListBox::new();
-        preview_list.set_selection_mode(gtk::SelectionMode::None);
-        preview_list.set_show_separators(false);
-        preview_list.add_css_class("background");
-
-        let preview_scroll = gtk::ScrolledWindow::new();
-        preview_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
-        preview_scroll.set_vexpand(true);
-        preview_scroll.set_child(Some(&preview_list));
-
-        file_body.append(&pattern_group);
-        file_body.append(&preview_heading);
-        file_body.append(&preview_scroll);
-        file_toolbar.set_content(Some(&file_body));
-
-        // Dno: Reset Names (levo) + Rename Files (desno) — isti format kao Reset/Apply Tags.
-        let file_bottom = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        file_bottom.set_margin_top(12);
-        file_bottom.set_margin_bottom(12);
-        file_bottom.set_margin_start(12);
-        file_bottom.set_margin_end(12);
-        file_bottom.set_homogeneous(true);
-        let reset_names_btn = gtk::Button::with_label("Reset Names");
-        reset_names_btn.add_css_class("destructive-action");
-        let rename_btn = gtk::Button::with_label("Rename Files");
-        rename_btn.add_css_class("suggested-action");
-        file_bottom.append(&reset_names_btn);
-        file_bottom.append(&rename_btn);
-        file_toolbar.add_bottom_bar(&file_bottom);
-
-        panel_stack.add_named(&file_toolbar, Some("file-edit"));
-
-        // ── TAGS FROM FILES stranica ──────────────────────────────────────────
-        let lookup_toolbar = adw::ToolbarView::new();
-        let lookup_header = adw::HeaderBar::new();
-        lookup_header.set_show_end_title_buttons(false);
-        lookup_header.set_show_start_title_buttons(false);
-        lookup_header.set_title_widget(Some(&adw::WindowTitle::new("Tags from Files", "")));
-        let lookup_close_btn = gtk::Button::with_label("Close");
-        lookup_close_btn.add_css_class("flat");
-        lookup_close_btn.add_css_class("close-edit-btn");
-        lookup_close_btn.set_tooltip_text(Some("Close panel"));
-        lookup_header.pack_end(&lookup_close_btn);
-        lookup_toolbar.add_top_bar(&lookup_header);
-
-        let lookup_body = gtk::Box::new(gtk::Orientation::Vertical, 18);
-        lookup_body.set_margin_top(18);
-        lookup_body.set_margin_bottom(18);
-        lookup_body.set_margin_start(18);
-        lookup_body.set_margin_end(18);
-
-        // "Fill from filenames" sekcija.
-        let lookup_group = adw::PreferencesGroup::new();
-        lookup_group.set_title("Fill from Filenames");
-        lookup_group.set_description(Some(
-            "%n = track number  •  %t = title  •  %a = artist  •  %d = disc.  \
-             Auto-detect tries common formats.",
-        ));
-
-        // Izbor obrasca imena fajla.
-        let lookup_pattern_strings = gtk::StringList::new(&[
-            "Auto-detect",
-            "%n_%t",
-            "%n - %t",
-            "%n. %t",
-            "%n %t",
-            "%a - %t",
-            "%n - %a - %t",
-            "%n_%a_%t",
-            "%t",
-            "%d-%n - %t",
-            "%d.%n. %t",
-        ]);
-        let lookup_pattern_combo = adw::ComboRow::new();
-        lookup_pattern_combo.set_title("Filename pattern");
-        lookup_pattern_combo.set_model(Some(&lookup_pattern_strings));
-        lookup_group.add(&lookup_pattern_combo);
-
-        // Switch: popuni samo prazna polja (default on).
-        let only_empty_switch = adw::SwitchRow::new();
-        only_empty_switch.set_title("Only fill empty tags");
-        only_empty_switch.set_active(true);
-        lookup_group.add(&only_empty_switch);
-
-        // Preview lista — prikazuje šta bi se popunilo za svaki fajl.
-        let lookup_preview_heading = gtk::Label::new(Some("Preview"));
-        lookup_preview_heading.set_halign(gtk::Align::Start);
-        lookup_preview_heading.add_css_class("heading");
-
-        let lookup_preview_list = gtk::ListBox::new();
-        lookup_preview_list.set_selection_mode(gtk::SelectionMode::None);
-        lookup_preview_list.set_show_separators(false);
-        lookup_preview_list.add_css_class("background");
-
-        let lookup_preview_scroll = gtk::ScrolledWindow::new();
-        lookup_preview_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
-        lookup_preview_scroll.set_vexpand(true);
-        lookup_preview_scroll.set_child(Some(&lookup_preview_list));
-
-        lookup_body.append(&lookup_group);
-        lookup_body.append(&lookup_preview_heading);
-        lookup_body.append(&lookup_preview_scroll);
-        lookup_toolbar.set_content(Some(&lookup_body));
-
-        let lookup_bottom = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        lookup_bottom.set_margin_top(12);
-        lookup_bottom.set_margin_bottom(12);
-        lookup_bottom.set_margin_start(12);
-        lookup_bottom.set_margin_end(12);
-        let apply_lookup_btn = gtk::Button::with_label("Apply to Tags");
-        apply_lookup_btn.add_css_class("suggested-action");
-        lookup_bottom.append(&apply_lookup_btn);
-        lookup_toolbar.add_bottom_bar(&lookup_bottom);
-
-        panel_stack.add_named(&lookup_toolbar, Some("tags-from-files"));
-
-        // ── ONLINE LOOKUP stranica (MusicBrainz) ──────────────────────────────
-        let online_toolbar = adw::ToolbarView::new();
-        let online_header = adw::HeaderBar::new();
-        online_header.set_show_end_title_buttons(false);
-        online_header.set_show_start_title_buttons(false);
-        online_header.set_title_widget(Some(&adw::WindowTitle::new("Online Lookup", "")));
-        let online_close_btn = gtk::Button::with_label("Close");
-        online_close_btn.add_css_class("flat");
-        online_close_btn.add_css_class("close-edit-btn");
-        online_header.pack_end(&online_close_btn);
-        online_toolbar.add_top_bar(&online_header);
-
-        let online_body = gtk::Box::new(gtk::Orientation::Vertical, 18);
-        online_body.set_margin_top(18);
-        online_body.set_margin_bottom(18);
-        online_body.set_margin_start(18);
-        online_body.set_margin_end(18);
-
-        // Pretraga: album + izvođač.
-        let mb_search_group = adw::PreferencesGroup::new();
-        mb_search_group.set_title("Search MusicBrainz");
-        mb_search_group.set_description(Some("Find this album in the open MusicBrainz database."));
-        let mb_album_row = adw::EntryRow::new();
-        mb_album_row.set_title("Album");
-        let mb_artist_row = adw::EntryRow::new();
-        mb_artist_row.set_title("Artist");
-        mb_search_group.add(&mb_album_row);
-        mb_search_group.add(&mb_artist_row);
-
-        // Gore: Reset Search (levo) + Search (desno) — isti format kao Reset/Apply.
-        let mb_search_bar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        mb_search_bar.set_homogeneous(true);
-        let mb_reset_search_btn = gtk::Button::with_label("Reset Search");
-        mb_reset_search_btn.add_css_class("destructive-action");
-        let mb_search_btn = gtk::Button::with_label("Search");
-        mb_search_btn.add_css_class("suggested-action");
-        mb_search_bar.append(&mb_reset_search_btn);
-        mb_search_bar.append(&mb_search_btn);
-
-        // Opcije primene.
-        let mb_opts_group = adw::PreferencesGroup::new();
-        let mb_settings = AppSettings::load();
-        let mb_only_empty = adw::SwitchRow::new();
-        mb_only_empty.set_title("Only fill empty tags");
-        mb_only_empty.set_active(mb_settings.mb_only_fill_empty);
-        let mb_titles = adw::SwitchRow::new();
-        mb_titles.set_title("Set track titles");
-        mb_titles.set_subtitle("Match titles by track number");
-        mb_titles.set_active(mb_settings.mb_set_track_titles);
-        mb_opts_group.add(&mb_only_empty);
-        mb_opts_group.add(&mb_titles);
-
-        // Zapamti poslednje stanje slidera (load→modify→save).
-        mb_only_empty.connect_active_notify(|sw| {
-            let mut s = AppSettings::load();
-            s.mb_only_fill_empty = sw.is_active();
-            let _ = s.save();
-        });
-        mb_titles.connect_active_notify(|sw| {
-            let mut s = AppSettings::load();
-            s.mb_set_track_titles = sw.is_active();
-            let _ = s.save();
-        });
-
-        let mb_status = gtk::Label::new(Some("Enter album and artist, then Search."));
-        mb_status.set_halign(gtk::Align::Start);
-        mb_status.set_xalign(0.0);
-        mb_status.set_wrap(true);
-        mb_status.add_css_class("dim-label");
-        mb_status.add_css_class("caption");
-
-        let mb_results_heading = gtk::Label::new(Some("Results"));
-        mb_results_heading.set_halign(gtk::Align::Start);
-        mb_results_heading.add_css_class("heading");
-
-        let mb_results_list = gtk::ListBox::new();
-        mb_results_list.set_selection_mode(gtk::SelectionMode::Single);
-        mb_results_list.set_valign(gtk::Align::Start);
-        mb_results_list.set_show_separators(true);
-        // Jedan klik samo selektuje (highlight); dupli klik (row-activated) otvara preview.
-        mb_results_list.set_activate_on_single_click(false);
-        let mb_results_placeholder = gtk::Label::new(Some("Search results will appear here."));
-        mb_results_placeholder.add_css_class("dim-label");
-        mb_results_placeholder.set_margin_top(18);
-        mb_results_placeholder.set_margin_bottom(18);
-        mb_results_list.set_placeholder(Some(&mb_results_placeholder));
-
-        let mb_results_scroll = gtk::ScrolledWindow::new();
-        mb_results_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
-        mb_results_scroll.set_vexpand(true);
-        mb_results_scroll.set_child(Some(&mb_results_list));
-
-        // Isti widget/klase kao lista pesama na glavnom prozoru (uniformno).
-        let mb_results_frame = gtk::Frame::new(None);
-        mb_results_frame.set_vexpand(true);
-        mb_results_frame.add_css_class("card");
-        mb_results_frame.add_css_class("view");
-        mb_results_frame.set_child(Some(&mb_results_scroll));
-
-        online_body.append(&mb_search_group);
-        online_body.append(&mb_search_bar);
-        online_body.append(&mb_opts_group);
-        online_body.append(&mb_status);
-        online_body.append(&mb_results_heading);
-        online_body.append(&mb_results_frame);
-        online_toolbar.set_content(Some(&online_body));
-
-        let online_bottom = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        online_bottom.set_margin_top(12);
-        online_bottom.set_margin_bottom(12);
-        online_bottom.set_margin_start(12);
-        online_bottom.set_margin_end(12);
-        online_bottom.set_homogeneous(true);
-        let mb_reset_tags_btn = gtk::Button::with_label("Reset Tags");
-        mb_reset_tags_btn.add_css_class("destructive-action");
-        let mb_apply_btn = gtk::Button::with_label("Apply Tags");
-        mb_apply_btn.add_css_class("suggested-action");
-        mb_apply_btn.set_sensitive(false);
-        online_bottom.append(&mb_reset_tags_btn);
-        online_bottom.append(&mb_apply_btn);
-        online_toolbar.add_bottom_bar(&online_bottom);
-
-        online_close_btn.connect_clicked(glib::clone!(
-            #[weak]
-            overlay,
-            move |_| { overlay.set_show_sidebar(false); }
-        ));
-
-        panel_stack.add_named(&online_toolbar, Some("online-lookup"));
-
-        overlay.set_sidebar(Some(&panel_stack));
-
-        // Klik na levi sidebar zatvara panel + dim levog sidebara dok je panel otvoren.
-        if let Some(split) = self.content().and_downcast::<adw::NavigationSplitView>() {
-            if let Some(sidebar_page) = split.sidebar() {
-                let click = gtk::GestureClick::new();
-                click.set_propagation_phase(gtk::PropagationPhase::Capture);
-                click.connect_pressed(glib::clone!(
-                    #[weak]
-                    overlay,
-                    move |_, _, _, _| {
-                        if overlay.shows_sidebar() {
-                            overlay.set_show_sidebar(false);
-                        }
-                    }
-                ));
-                sidebar_page.add_controller(click);
-
-                // Dim levog sidebara kad se panel otvori (standardni overlay scrim osećaj).
-                overlay.connect_show_sidebar_notify(glib::clone!(
-                    #[weak]
-                    sidebar_page,
-                    move |ov| {
-                        if ov.shows_sidebar() {
-                            sidebar_page.add_css_class("dimmed");
-                        } else {
-                            sidebar_page.remove_css_class("dimmed");
-                        }
-                    }
-                ));
-            }
-        }
-
-        imp.editor.replace(Some(imp::EditorPanel {
-            split: overlay.clone(),
-            album_row,
-            artist_row,
-            year_row,
-            genre_row,
-            total_tracks_row,
-            disc_total_row,
-            va_switch,
-            clean_tags_switch,
-            tracks_list,
-        }));
-
-        imp.file_editor.replace(Some(imp::FileEditPanel {
-            pattern_combo: pattern_combo.clone(),
-            preview_list: preview_list.clone(),
-        }));
-
-        imp.lookup_panel.replace(Some(imp::LookupPanel {
-            pattern_combo: lookup_pattern_combo.clone(),
-            preview_list: lookup_preview_list.clone(),
-            only_empty_switch: only_empty_switch.clone(),
-        }));
-
-        imp.online_panel.replace(Some(imp::OnlineLookupPanel {
-            album_row: mb_album_row.clone(),
-            artist_row: mb_artist_row.clone(),
-            search_btn: mb_search_btn.clone(),
-            results_list: mb_results_list.clone(),
-            status_label: mb_status.clone(),
-            only_empty_switch: mb_only_empty.clone(),
-            titles_switch: mb_titles.clone(),
-            apply_btn: mb_apply_btn.clone(),
-        }));
-
-        imp.panel_stack.replace(Some(panel_stack));
-
-        // Online Lookup signali.
-        mb_search_btn.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| { window.mb_search(); }
-        ));
-        mb_reset_search_btn.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| { window.mb_prefill(); }
-        ));
-        mb_reset_tags_btn.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| { window.reset_editor_tags(); }
-        ));
-        mb_album_row.connect_entry_activated(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| { window.mb_search(); }
-        ));
-        mb_artist_row.connect_entry_activated(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| { window.mb_search(); }
-        ));
-        mb_results_list.connect_row_activated(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_, row| { window.mb_open(row.index() as usize); }
-        ));
-        mb_apply_btn.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| { window.mb_apply(); }
-        ));
-
-        // VA switch signali.
-        if let Some(editor) = imp.editor.borrow().clone() {
-            editor.va_switch.connect_active_notify(glib::clone!(
-                #[weak(rename_to = window)]
-                self,
-                move |sw| {
-                    let artist_row = window
-                        .imp()
-                        .editor
-                        .borrow()
-                        .as_ref()
-                        .map(|e| e.artist_row.clone());
-                    if let Some(artist_row) = artist_row {
-                        if sw.is_active()
-                            && !artist_row.text().trim().eq_ignore_ascii_case("various artists")
-                        {
-                            artist_row.set_text("Various Artists");
-                        }
-                    }
-                    window.update_editor_track_visibility();
-                }
-            ));
-            editor.disc_total_row.connect_changed(glib::clone!(
-                #[weak(rename_to = window)]
-                self,
-                move |_| {
-                    window.update_editor_track_visibility();
-                }
-            ));
-        }
-
-        // Pattern combo promjena → osvježi preview.
-        pattern_combo.connect_selected_notify(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.update_rename_preview();
-            }
-        ));
-
-        tag_close_btn.connect_clicked(glib::clone!(
-            #[weak]
-            overlay,
-            move |_| {
-                overlay.set_show_sidebar(false);
-            }
-        ));
-        file_close_btn.connect_clicked(glib::clone!(
-            #[weak]
-            overlay,
-            move |_| {
-                overlay.set_show_sidebar(false);
-            }
-        ));
-
-        apply_btn.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.apply_editor();
-            }
-        ));
-        reset_btn.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.reset_editor_tags();
-            }
-        ));
-        rename_btn.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.rename_files();
-            }
-        ));
-        reset_names_btn.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.reset_names();
-            }
-        ));
-        lookup_close_btn.connect_clicked(glib::clone!(
-            #[weak]
-            overlay,
-            move |_| {
-                overlay.set_show_sidebar(false);
-            }
-        ));
-        apply_lookup_btn.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.apply_lookup_from_filenames();
-            }
-        ));
-        only_empty_switch.connect_active_notify(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.update_lookup_preview();
-            }
-        ));
-        lookup_pattern_combo.connect_selected_notify(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.update_lookup_preview();
-            }
-        ));
-    }
-
-    /// Otvori (privremeni) panel na zadatoj stranici, ili zatvori ako je već otvorena.
-    fn toggle_panel(&self, page: &str) {
-        let imp = self.imp();
-        let editor = match imp.editor.borrow().clone() {
-            Some(e) => e,
-            None => return,
-        };
-        if imp.session.is_empty() {
-            return;
-        }
-
-        let already_showing = editor.split.shows_sidebar()
-            && imp
-                .panel_stack
-                .borrow()
-                .as_ref()
-                .and_then(|s| s.visible_child_name())
-                .as_deref()
-                == Some(page);
-
-        if already_showing {
-            editor.split.set_show_sidebar(false);
-            return;
-        }
-
-        if let Some(stack) = imp.panel_stack.borrow().clone() {
-            stack.set_visible_child_name(page);
-        }
-
-        if page == "tag-edit" {
-            self.populate_editor(&editor);
-        } else if page == "file-edit" {
-            self.update_rename_preview();
-        } else if page == "tags-from-files" {
-            self.update_lookup_preview();
-        } else if page == "online-lookup" {
-            self.mb_prefill();
-        }
-
-        editor.split.set_show_sidebar(true);
-    }
-
     /// Popuni album polja (iz prvog fajla) + (re)gradi per-track redove.
     fn populate_editor(&self, editor: &imp::EditorPanel) {
         let imp = self.imp();
@@ -2061,18 +1377,6 @@ impl FlacsmithWindow {
         }
     }
 
-    /// "Reset Tags" — odbaci sve izmene i vrati originalne vrednosti tagova
-    /// (snapshot napravljen pri učitavanju). Cover se ne dira. Panel ostaje otvoren.
-    fn reset_editor_tags(&self) {
-        let imp = self.imp();
-
-        imp.session.revert_tags();
-
-        if let Some(editor) = imp.editor.borrow().clone() {
-            self.populate_editor(&editor);
-        }
-    }
-
     /// Primeni editovane tagove na sve fajlove (album-level) + po pesmi (broj/naziv).
     fn apply_editor(&self) {
         let imp = self.imp();
@@ -2194,7 +1498,7 @@ impl FlacsmithWindow {
             }
         });
 
-        editor.split.set_show_sidebar(false);
+        editor.dialog.close();
     }
 
     fn open_cover_chooser(&self) {
@@ -2303,19 +1607,16 @@ impl FlacsmithWindow {
                 .unwrap_or_default();
             let new_name = format!("{}.{}", new_stem, ext);
 
-            let label = gtk::Label::new(Some(&new_name));
-            label.set_halign(gtk::Align::Start);
-            label.set_xalign(0.0);
-            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            label.set_margin_top(8);
-            label.set_margin_bottom(8);
-            label.set_margin_start(12);
-            label.set_margin_end(12);
-
-            let row = gtk::ListBoxRow::new();
-            row.set_selectable(false);
-            row.set_activatable(false);
-            row.set_child(Some(&label));
+            // Novo ime; podnaslov = sadašnje ime (ili "Unchanged").
+            let row = adw::ActionRow::new();
+            row.set_use_markup(false);
+            row.set_title(&new_name);
+            if new_name == file.filename {
+                row.set_subtitle("Unchanged");
+                row.add_css_class("dim-label");
+            } else {
+                row.set_subtitle(&file.filename);
+            }
             fe.preview_list.append(&row);
         }
     }
@@ -2367,26 +1668,16 @@ impl FlacsmithWindow {
                 parts.push(format!("title: {}", parsed.title.as_deref().unwrap_or("")));
             }
 
-            let text = if parts.is_empty() {
-                format!("{} — no changes", file.filename)
+            // Ime fajla; podnaslov = šta će biti popunjeno (ili "No changes").
+            let row = adw::ActionRow::new();
+            row.set_use_markup(false);
+            row.set_title(&file.filename);
+            if parts.is_empty() {
+                row.set_subtitle("No changes");
+                row.add_css_class("dim-label");
             } else {
-                format!("{}\n  → {}", file.filename, parts.join(", "))
-            };
-
-            let label = gtk::Label::new(Some(&text));
-            label.set_halign(gtk::Align::Start);
-            label.set_xalign(0.0);
-            label.set_wrap(true);
-            label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-            label.set_margin_top(8);
-            label.set_margin_bottom(8);
-            label.set_margin_start(12);
-            label.set_margin_end(12);
-
-            let row = gtk::ListBoxRow::new();
-            row.set_selectable(false);
-            row.set_activatable(false);
-            row.set_child(Some(&label));
+                row.set_subtitle(&parts.join(" · "));
+            }
             lp.preview_list.append(&row);
         }
     }
@@ -2443,10 +1734,7 @@ impl FlacsmithWindow {
         changed
         });
 
-        // Zatvori panel, prikaži toast.
-        if let Some(e) = imp.editor.borrow().clone() {
-            e.split.set_show_sidebar(false);
-        }
+        lp.dialog.close();
         let msg = format!("Filled tags for {} file(s) from filenames", changed);
         let toast = adw::Toast::new(&msg);
         toast.set_timeout(3);
@@ -2478,6 +1766,7 @@ impl FlacsmithWindow {
         while let Some(c) = op.results_list.first_child() {
             op.results_list.remove(&c);
         }
+        op.results_list.set_visible(false);
         imp.mb_results.borrow_mut().clear();
         imp.mb_detail.replace(None);
         op.apply_btn.set_sensitive(false);
@@ -2502,6 +1791,7 @@ impl FlacsmithWindow {
         while let Some(c) = op.results_list.first_child() {
             op.results_list.remove(&c);
         }
+        op.results_list.set_visible(false);
         imp.mb_results.borrow_mut().clear();
         imp.mb_detail.replace(None);
         imp.mb_detail_cache.borrow_mut().clear();
@@ -2545,6 +1835,7 @@ impl FlacsmithWindow {
                 op.status_label.set_text("No matching releases found.");
             }
             Ok(list) => {
+                op.results_list.set_visible(true);
                 op.status_label
                     .set_text(&format!("{} result(s). Select one to load tracks.", list.len()));
                 for (i, r) in list.iter().enumerate() {
@@ -2722,9 +2013,7 @@ impl FlacsmithWindow {
             }
         });
 
-        if let Some(e) = imp.editor.borrow().clone() {
-            e.split.set_show_sidebar(false);
-        }
+        op.dialog.close();
         let msg = format!("Filled tags for {} file(s) from MusicBrainz", changed);
         let toast = adw::Toast::new(&msg);
         toast.set_timeout(3);
@@ -2792,20 +2081,16 @@ impl FlacsmithWindow {
 
         let dialog = adw::Dialog::new();
         dialog.set_title(&detail.release.title);
-        dialog.set_content_width(880);
-        dialog.set_content_height(920);
+        dialog.set_content_width(800);
+        dialog.set_content_height(860);
 
+        // Pregled izdanja: standardni headerbar sa dugmetom za zatvaranje.
         let tv = adw::ToolbarView::new();
         let header = adw::HeaderBar::new();
-        header.set_show_end_title_buttons(false);
         header.set_title_widget(Some(&adw::WindowTitle::new(
             &detail.release.title,
             &detail.release.artist,
         )));
-        let close = gtk::Button::with_label("Close");
-        close.add_css_class("flat");
-        close.add_css_class("close-edit-btn");
-        header.pack_end(&close);
         tv.add_top_bar(&header);
 
         let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
@@ -3034,13 +2319,6 @@ impl FlacsmithWindow {
         tv.set_content(Some(&body));
         dialog.set_child(Some(&tv));
 
-        close.connect_clicked(glib::clone!(
-            #[weak]
-            dialog,
-            move |_| {
-                dialog.close();
-            }
-        ));
         dialog.present(Some(self));
     }
 
@@ -3089,9 +2367,10 @@ impl FlacsmithWindow {
         };
 
         if restored > 0 {
-            // Zatvori panel da toast (iza panela) bude vidljiv.
-            if let Some(e) = imp.editor.borrow().clone() {
-                e.split.set_show_sidebar(false);
+            // Klon pre close(): `closed` sinhrono prazni `file_editor` (RefCell).
+            let fe = imp.file_editor.borrow().clone();
+            if let Some(fe) = fe {
+                fe.dialog.close();
             }
             // Potvrda se prikazuje posle reload-a (da je "Reading…" toast ne pregazi).
             imp.pending_toast.replace(Some(msg));
@@ -3165,9 +2444,10 @@ impl FlacsmithWindow {
                 })
                 .filter(|p| p.exists())
                 .collect();
-            // Zatvori panel da toast (iza panela) bude vidljiv.
-            if let Some(e) = imp.editor.borrow().clone() {
-                e.split.set_show_sidebar(false);
+            // Klon pre close(): `closed` sinhrono prazni `file_editor` (RefCell).
+            let fe = imp.file_editor.borrow().clone();
+            if let Some(fe) = fe {
+                fe.dialog.close();
             }
             // Potvrda se prikazuje posle reload-a (da je "Reading…" toast ne pregazi).
             // Snapshot originalnih imena ostaje netaknut (Reset Names i dalje vraća iskon).

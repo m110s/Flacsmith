@@ -52,25 +52,9 @@
     animation: drop-pulse 1.5s ease-in-out infinite;
 }
 
-/* Dim levog sidebara dok je edit/lookup panel otvoren (overlay scrim osećaj) */
-.dimmed {
-    opacity: 0.45;
-    transition: opacity 200ms ease;
-}
-
 /* Preferences > Appearance: Light/Auto/Dark AdwToggleGroup, ista mera (40px grupa, 34px toggle). */
 toggle-group.theme-toggle-group > toggle {
     min-height: 34px;
-}
-
-/* Diskretno "Close" dugme u editor headeru (crveni tekst, flat) */
-.close-edit-btn {
-    color: @error_color;
-    font-weight: bold;
-}
-
-.close-edit-btn:hover {
-    background-color: alpha(@error_color, 0.12);
 }
 
 /* Cover art thumbnail */

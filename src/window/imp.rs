@@ -8,9 +8,10 @@ use libadwaita as adw;
 use libadwaita::subclass::prelude::*;
 use std::cell::RefCell;
 
-/// Widgeti Lookup panela (popunjavanje tagova iz imena fajlova ili online baze).
+/// Widgeti Tags from Filenames dijaloga.
 #[derive(Debug, Clone)]
 pub struct LookupPanel {
+    pub dialog: adw::Dialog,
     /// Izbor obrasca imena fajla ("Auto-detect" ili eksplicitni pattern).
     pub pattern_combo: adw::ComboRow,
     /// Lista preview redova: šta bi bilo popunjeno za svaki fajl.
@@ -18,9 +19,10 @@ pub struct LookupPanel {
     pub only_empty_switch: adw::SwitchRow,
 }
 
-/// Widgeti Online Lookup panela (MusicBrainz pretraga).
+/// Widgeti MusicBrainz dijaloga.
 #[derive(Debug, Clone)]
 pub struct OnlineLookupPanel {
+    pub dialog: adw::Dialog,
     pub album_row: adw::EntryRow,
     pub artist_row: adw::EntryRow,
     pub search_btn: gtk::Button,
@@ -34,18 +36,19 @@ pub struct OnlineLookupPanel {
     pub apply_btn: gtk::Button,
 }
 
-/// Widgeti File Edit panela (preименовање fajlova po tag patternu).
+/// Widgeti Rename Files dijaloga (preimenovanje fajlova po tag patternu).
 #[derive(Debug, Clone)]
 pub struct FileEditPanel {
+    pub dialog: adw::Dialog,
     pub pattern_combo: adw::ComboRow,
     /// Lista preview redova: kako će učitane pesme izgledati nakon preimenovanja.
     pub preview_list: gtk::ListBox,
 }
 
-/// Widgeti slide-in editor panela (album-level polja + kontejner za per-track redove).
+/// Widgeti Edit Album dijaloga (album-level polja + kontejner za per-track redove).
 #[derive(Debug, Clone)]
 pub struct EditorPanel {
-    pub split: adw::OverlaySplitView,
+    pub dialog: adw::Dialog,
     pub album_row: adw::EntryRow,
     pub artist_row: adw::EntryRow,
     pub year_row: adw::EntryRow,
@@ -134,8 +137,7 @@ pub struct FlacsmithWindow {
     /// Profil poslednje konverzije (početni izbor u Convert dijalogu).
     pub selected_profile: RefCell<ConversionProfile>,
 
-    /// Slide-in panel koji sadrži Tag Edit, File Edit i Lookup stranicu.
-    /// PRIVREMENO — postaju dijalozi (korak 4 redizajna).
+    /// Otvoreni dijalozi alata (`window::dialogs`) — `None` kad su zatvoreni.
     pub editor: RefCell<Option<EditorPanel>>,
     pub file_editor: RefCell<Option<FileEditPanel>>,
     pub lookup_panel: RefCell<Option<LookupPanel>>,
@@ -147,8 +149,6 @@ pub struct FlacsmithWindow {
     /// Keš preuzetih detalja po MBID-u — re-otvaranje istog albuma je instant
     /// (izbegava ponovni mrežni poziv ka MusicBrainz, koji ume da traje 3–4s).
     pub mb_detail_cache: RefCell<std::collections::HashMap<String, crate::musicbrainz::MbReleaseDetail>>,
-    /// GtkStack unutar panela — prebacuje između stranica.
-    pub panel_stack: RefCell<Option<gtk::Stack>>,
     /// Per-track redovi u editoru.
     pub editor_track_rows: RefCell<Vec<TrackRow>>,
     /// `true` kad su numere u editoru grupisane po diskovima (multi-disc album).
