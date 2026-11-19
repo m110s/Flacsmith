@@ -33,23 +33,6 @@
     }
 }
 
-/* Icon buttons - perfect circles with accent border */
-.dnd-area button.circular {
-    min-width: 36px;
-    min-height: 36px;
-    padding: 8px;
-    border: 2px solid @accent_bg_color;
-    background-color: transparent;
-}
-
-.dnd-area button.circular:hover {
-    background-color: alpha(@accent_bg_color, 0.1);
-}
-
-.dnd-area button.circular image {
-    min-width: 16px;
-    min-height: 16px;
-}
 /* Album header DND area */
 .album-header-dnd {
     border: 3px dashed transparent;
@@ -69,56 +52,10 @@
     animation: drop-pulse 1.5s ease-in-out infinite;
 }
 
-/* Album header card — interni padding (umesto spoljnih margina, da bude pune širine) */
-.album-card {
-    padding: 10px;
-}
-
-/* Write Tags — blago zeleno kad ima izmena za upis u original */
-.write-tags-dirty {
-    background-color: alpha(@success_color, 0.11);
-    color: @success_color;
-    font-weight: bold;
-}
-
-.write-tags-dirty:hover {
-    background-color: alpha(@success_color, 0.22);
-}
-
-/* "Write Tags" dugmad (headerbar + donja traka) — uvek bleda zelena + blagi
-   zeleni okvir, da i u neaktivnom stanju ne budu prazno siva bez ivice. */
-.write-tags-base {
-    background-color: alpha(@success_color, 0.12);
-    border: 1px solid alpha(@success_color, 0.32);
-}
-
-.write-tags-base:disabled {
-    background-color: alpha(@success_color, 0.12);
-    border: 1px solid alpha(@success_color, 0.28);
-    opacity: 1;
-}
-
-/* Kad ima izmena — jača zelena, bez okvira (pozadina je dovoljna da oblikuje
-   dugme). Okvir ostaje samo u neaktivnom stanju gde je pozadina bleda. */
-.write-tags-base.write-tags-dirty {
-    background-color: alpha(@success_color, 0.2);
-    border-color: transparent;
-}
-
-.write-tags-base.write-tags-dirty:hover {
-    background-color: alpha(@success_color, 0.28);
-}
-
 /* Dim levog sidebara dok je edit/lookup panel otvoren (overlay scrim osećaj) */
 .dimmed {
     opacity: 0.45;
     transition: opacity 200ms ease;
-}
-
-/* Sidebar tab switcher — standardni AdwInlineViewSwitcher (toggle-group), samo
-   viši od default-a (34px): 40px = 2 × 3px padding grupe + 34px. */
-.sidebar-switcher toggle-group > toggle {
-    min-height: 34px;
 }
 
 /* Preferences > Appearance: Light/Auto/Dark AdwToggleGroup, ista mera (40px grupa, 34px toggle). */
@@ -166,7 +103,7 @@ toggle-group.theme-toggle-group > toggle {
     box-shadow: 0 2px 12px alpha(black, 0.22);
 }
 
-/* Tags mod glavne liste — netagovan red (fallback na ime fajla): dim + kurziv. */
+/* Lista numera — red bez naslova (prikazuje se ime fajla): dim + kurziv. */
 .untagged-row {
     font-style: italic;
     opacity: 0.55;
@@ -199,4 +136,20 @@ listview.file-browser > row:selected:focus-visible {
 /* Bookmarks (AdwSidebar) — ikonice u accent boji kao u listi fajlova */
 .bookmarks-sidebar row image.icon {
     color: @accent_color;
+}
+
+/* Lista numera: "ukloni iz liste" vidljivo tek na hover / fokus reda */
+.track-list row .track-remove {
+    opacity: 0;
+    transition: opacity 150ms ease;
+}
+
+.track-list row:hover .track-remove,
+.track-list row:focus-within .track-remove {
+    opacity: 1;
+}
+
+/* Zaglavlje diska u listi numera (multi-disc) */
+.track-list .disc-header {
+    padding: 12px 12px 6px 12px;
 }

@@ -58,7 +58,6 @@ pub struct AudioFile {
     pub file_size: u64,
     /// Trajanje izvornog fajla u ms (0 ako nepoznato).
     pub total_ms: u64,
-    pub selected: bool,
     /// Naziv pesme (vorbis TITLE); za CUE je sheet naslov numere.
     pub title: Option<String>,
     /// Redni broj (vorbis TRACKNUMBER); za CUE je broj numere.
@@ -107,7 +106,6 @@ impl AudioFile {
             lossless: meta.lossless,
             file_size,
             total_ms: meta.total_ms,
-            selected: true,
             title: meta.title,
             track_number: meta.track_number,
             artist: meta.artist,
@@ -238,7 +236,6 @@ impl AudioFile {
                 lossless: meta.lossless,
                 file_size: track_size,
                 total_ms,
-                selected: true,
                 title: Some(track.title.clone()),
                 track_number: Some(track.number),
                 artist: track.performer.clone().or_else(|| sheet.performer.clone()),
@@ -432,6 +429,38 @@ impl AudioFile {
 
     pub fn format_quality(&self) -> String {
         self.quality_string()
+    }
+
+    /// Trajanje numere u ms (CUE numera: od INDEX 01 do sledeće numere).
+    pub fn duration_ms(&self) -> u64 {
+        match &self.cue_track {
+            Some(t) => t
+                .end_ms
+                .unwrap_or(self.total_ms)
+                .saturating_sub(t.start_ms),
+            None => self.total_ms,
+        }
+    }
+
+    /// Trajanje za prikaz ("4:12"); prazno kad je nepoznato.
+    pub fn format_duration(&self) -> String {
+        match self.duration_ms() {
+            0 => String::new(),
+            ms => format_duration_ms(ms),
+        }
+    }
+
+    /// Zašto ovu numeru treba konvertovati pre tagovanja (`None` = ciljni format).
+    /// CUE image, WAV/AIFF (nestandardni tagovi), APE/WavPack, Hi-Res FLAC.
+    pub fn conversion_reason(&self) -> Option<&'static str> {
+        if self.cue_track.is_some() {
+            return Some("CUE image");
+        }
+        match self.codec.as_str() {
+            "WAV" | "AIFF" | "APE" | "WavPack" => Some("lossless source"),
+            "FLAC" if self.bit_depth > 16 || self.sample_rate > 44100 => Some("Hi-Res"),
+            _ => None,
+        }
     }
 }
 

@@ -21,6 +21,8 @@ pub struct AlbumSession {
     /// Sledeće dodavanje ne pregazi `original_names` (reload posle rename-a).
     pub preserve_names: Cell<bool>,
     pub cover: RefCell<CoverSource>,
+    /// Omot kakav je u fajlovima / predlog iz foldera — Revert vraća na njega.
+    pub saved_cover: RefCell<CoverSource>,
     pub dirty: Cell<bool>,
 }
 

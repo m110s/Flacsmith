@@ -37,7 +37,7 @@ pub fn create_files_tab(
     browser_frame.add_css_class("card");
     browser_frame.set_margin_start(12);
     browser_frame.set_margin_end(12);
-    browser_frame.set_margin_top(4);
+    browser_frame.set_margin_top(6);
     browser_frame.set_margin_bottom(6);
 
     let (browser_header, breadcrumb_label) = create_browser_header();

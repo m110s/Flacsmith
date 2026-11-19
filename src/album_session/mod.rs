@@ -23,8 +23,18 @@ pub enum CoverSource {
     None,
     /// Već je u fajlovima — embedovan u ovaj audio fajl.
     Embedded(PathBuf),
-    /// Slika sa diska (izbor korisnika ili `cover.jpg` iz foldera) — upisuje se na Save.
+    /// `cover.jpg`/`folder.jpg`… iz foldera albuma koji nema embedovan omot — predlog:
+    /// prikazuje se i ide u konverziju, upisuje se pri sledećem Save-u, ali sam po
+    /// sebi NIJE nesačuvana izmena.
+    Folder(PathBuf),
+    /// Slika koju je korisnik izabrao (DnD, dvoklik, dijalog) — izmena do Save.
     Staged(PathBuf),
+}
+
+impl CoverSource {
+    pub fn is_some(&self) -> bool {
+        *self != CoverSource::None
+    }
 }
 
 impl Default for AlbumSession {
@@ -72,7 +82,7 @@ impl AlbumSession {
         match self.cover() {
             CoverSource::None => None,
             CoverSource::Embedded(src) => AudioFile::read_embedded_cover(&src),
-            CoverSource::Staged(p) => std::fs::read(p).ok(),
+            CoverSource::Folder(p) | CoverSource::Staged(p) => std::fs::read(p).ok(),
         }
     }
 
@@ -82,6 +92,24 @@ impl AlbumSession {
 
     pub fn is_dirty(&self) -> bool {
         self.imp().dirty.get()
+    }
+
+    /// Numere koje treba konvertovati pre tagovanja (CUE, WAV/AIFF, APE/WavPack, Hi-Res).
+    pub fn needs_conversion(&self) -> bool {
+        self.imp().files.borrow().iter().any(|f| f.conversion_reason().is_some())
+    }
+
+    /// Naslov albuma i izvođač za prikaz (iz prve numere).
+    pub fn title_and_artist(&self) -> Option<(String, String)> {
+        let files = self.imp().files.borrow();
+        let first = files.first()?;
+        let nonempty = |o: &Option<String>| o.clone().filter(|s| !s.trim().is_empty());
+        Some((
+            nonempty(&first.album).unwrap_or_else(|| "Unknown Album".into()),
+            nonempty(&first.album_artist)
+                .or_else(|| nonempty(&first.artist))
+                .unwrap_or_else(|| "Unknown Artist".into()),
+        ))
     }
 
     // ── Izmene ───────────────────────────────────────────────────────────────
@@ -120,8 +148,12 @@ impl AlbumSession {
             imp.original_names.replace(paths);
         }
 
-        if *imp.cover.borrow() == CoverSource::None {
+        // Omot: prvo dodavanje u prazan album ga traži; dodavanje u album sa predlogom
+        // iz foldera može doneti embedovan omot (on pobeđuje predlog).
+        let cover_untouched = *imp.cover.borrow() == *imp.saved_cover.borrow();
+        if cover_untouched && !matches!(*imp.cover.borrow(), CoverSource::Embedded(_)) {
             self.detect_cover();
+            imp.saved_cover.replace(imp.cover.borrow().clone());
         }
         self.emit_by_name::<()>("files-changed", &[]);
         self.update_dirty();
@@ -135,6 +167,7 @@ impl AlbumSession {
         imp.files.borrow_mut().clear();
         imp.snapshot.borrow_mut().clear();
         let old_cover = imp.cover.replace(CoverSource::None);
+        imp.saved_cover.replace(CoverSource::None);
         let added = self.add(new_files);
         // `add` javlja omot samo kad ga nađe; stari omot koji je nestao javljamo ovde.
         if old_cover != CoverSource::None && *imp.cover.borrow() == CoverSource::None {
@@ -167,6 +200,7 @@ impl AlbumSession {
             files.is_empty()
         };
         if empty {
+            imp.saved_cover.replace(CoverSource::None);
             self.set_cover_source(CoverSource::None);
         }
         self.emit_by_name::<()>("files-changed", &[]);
@@ -178,6 +212,7 @@ impl AlbumSession {
         let imp = self.imp();
         imp.files.borrow_mut().clear();
         imp.snapshot.borrow_mut().clear();
+        imp.saved_cover.replace(CoverSource::None);
         self.set_cover_source(CoverSource::None);
         self.emit_by_name::<()>("files-changed", &[]);
         self.update_dirty();
@@ -194,6 +229,13 @@ impl AlbumSession {
         self.emit_by_name::<()>("tags-changed", &[]);
         self.update_dirty();
         r
+    }
+
+    /// Odbacuje sve nesačuvane izmene: tagove i omot.
+    pub fn revert(&self) {
+        let saved = self.imp().saved_cover.borrow().clone();
+        self.set_cover_source(saved);
+        self.revert_tags();
     }
 
     /// Vraća tagove na sačuvano stanje (omot se ne dira).
@@ -242,6 +284,7 @@ impl AlbumSession {
             let first = imp.files.borrow().first().map(|f| f.path.clone());
             self.set_cover_source(first.map(CoverSource::Embedded).unwrap_or_default());
         }
+        imp.saved_cover.replace(imp.cover.borrow().clone());
         self.update_dirty();
     }
 
@@ -273,7 +316,7 @@ impl AlbumSession {
         if let Some(src) = embedded {
             self.set_cover_source(CoverSource::Embedded(src));
         } else if let Some(img) = dir.as_deref().and_then(find_folder_cover) {
-            self.set_cover_source(CoverSource::Staged(img));
+            self.set_cover_source(CoverSource::Folder(img));
         }
     }
 
@@ -284,10 +327,10 @@ impl AlbumSession {
         }
     }
 
-    /// Ima li izmena za upis: tagovi vs snapshot, ili omot sa diska.
+    /// Ima li izmena za upis: tagovi vs snapshot, ili omot koji je izabrao korisnik.
     fn compute_dirty(&self) -> bool {
         let imp = self.imp();
-        if matches!(*imp.cover.borrow(), CoverSource::Staged(_)) {
+        if *imp.cover.borrow() != *imp.saved_cover.borrow() {
             return true;
         }
         let files = imp.files.borrow();
@@ -405,7 +448,6 @@ mod tests {
             lossless: true,
             file_size: 1,
             total_ms: 1000,
-            selected: true,
             title: Some(title.into()),
             track_number: Some(n),
             artist: Some("Artist".into()),
@@ -464,6 +506,26 @@ mod tests {
     }
 
     #[test]
+    fn folder_cover_is_a_suggestion_not_a_change() {
+        let dir = std::env::temp_dir().join(format!("flacsmith-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Cover.JPG"), b"x").unwrap();
+        let mut t = track("ignored", 1, "A");
+        t.path = dir.join("01.flac");
+        let s = AlbumSession::new();
+        s.add(vec![t]);
+        assert_eq!(s.cover(), CoverSource::Folder(dir.join("Cover.JPG")));
+        assert!(!s.is_dirty());
+        // Ručni izbor jeste izmena; Revert vraća predlog iz foldera.
+        s.set_cover(dir.join("other.png"));
+        assert!(s.is_dirty());
+        s.revert();
+        assert_eq!(s.cover(), CoverSource::Folder(dir.join("Cover.JPG")));
+        assert!(!s.is_dirty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn staged_cover_is_dirty_and_remove_empties() {
         let s = AlbumSession::new();
         let t = track("w", 1, "A");
@@ -471,6 +533,10 @@ mod tests {
         s.add(vec![t]);
         s.set_cover(PathBuf::from("/nonexistent/cover.jpg"));
         assert!(s.is_dirty());
+        s.revert();
+        assert!(!s.is_dirty());
+        assert_eq!(s.cover(), CoverSource::None);
+        s.set_cover(PathBuf::from("/nonexistent/cover.jpg"));
         s.remove(&[id].into_iter().collect());
         assert!(s.is_empty());
         assert_eq!(s.cover(), CoverSource::None);

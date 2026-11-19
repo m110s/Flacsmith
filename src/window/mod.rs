@@ -1,10 +1,11 @@
+mod convert;
 mod imp;
+mod track_list;
 
+use crate::album_session::CoverSource;
 use crate::conversion::ConversionEngine;
-use crate::file_row::FileRow;
 use crate::models::AudioFile;
 use crate::models::ConversionProfile;
-use crate::album_session::CoverSource;
 use crate::settings::AppSettings;
 use gtk::subclass::prelude::*;
 use gtk::{gio, glib, prelude::*};
@@ -25,127 +26,142 @@ impl FlacsmithWindow {
     }
 
     fn setup_callbacks(&self) {
-        let imp = self.imp();
-
-        // Choose Files button clicked
-        imp.choose_files_button.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.open_files_chooser();
-            }
-        ));
-
-        // Choose Folder button clicked
-        imp.choose_folder_button.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.open_folder_chooser();
-            }
-        ));
-
-        // Remove Files button clicked
-        imp.remove_files_button.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.remove_all_files();
-            }
-        ));
-
-        // Delete Originals button (sidebar headerbar, levo)
-        imp.delete_originals_button.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.show_delete_originals_dialog();
-            }
-        ));
-
-        // Convert button clicked
-        imp.convert_button.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.start_conversion();
-            }
-        ));
-
-        // Write Tags button clicked (headerbar + sidebar kopija)
-        imp.write_tags_button.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.write_tags_to_originals();
-            }
-        ));
-        imp.write_tags_button_bottom.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.write_tags_to_originals();
-            }
-        ));
-
-        // Donje desno dugme prati aktivni tab: Conversion → Convert Files, Tags → Write Tags.
-        imp.sidebar_view_stack.connect_visible_child_name_notify(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.update_bottom_action_button();
-            }
-        ));
-        self.update_bottom_action_button();
-
-        // Tag Tools — connect_row_activated na listbox (isti pattern kao Conversion Profile)
-        imp.tag_edit_list.connect_row_activated(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_, _| {
-                window.toggle_panel("tag-edit");
-            }
-        ));
-
-        imp.file_edit_list.connect_row_activated(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_, _| {
-                window.toggle_panel("file-edit");
-            }
-        ));
-
-        imp.tags_from_files_list.connect_row_activated(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_, _| {
-                window.toggle_panel("tags-from-files");
-            }
-        ));
-
-        imp.online_lookup_list.connect_row_activated(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_, _| {
-                window.toggle_panel("online-lookup");
-            }
-        ));
-
+        self.setup_actions();
         self.setup_session();
-
-        // Setup Drag and Drop
+        self.setup_track_list();
         self.setup_drag_and_drop();
         self.setup_album_header_dnd();
         self.setup_files_tab();
         self.setup_cover();
         self.setup_editor_panel();
+        self.on_files_changed();
+        self.update_cover_display();
+    }
 
-        // Setup profile selection
-        self.setup_profile_selection();
+    /// Sve komande prozora su `win.*` akcije — dugmad, meniji i prečice ih samo
+    /// pozivaju; dostupnost se menja na jednom mestu (`update_actions`).
+    fn setup_actions(&self) {
+        let action = |name: &str, f: fn(&Self)| {
+            let a = gio::SimpleAction::new(name, None);
+            a.connect_activate(glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_, _| f(&window)
+            ));
+            self.add_action(&a);
+        };
+        action("open-folder", Self::open_folder_chooser);
+        action("open-files", Self::open_files_chooser);
+        action("convert", Self::show_convert_dialog);
+        action("save", Self::save);
+        action("revert", |w| w.imp().session.revert());
+        action("edit-album", |w| w.toggle_panel("tag-edit"));
+        action("musicbrainz", |w| w.toggle_panel("online-lookup"));
+        action("rename", |w| w.toggle_panel("file-edit"));
+        action("tags-from-filenames", |w| w.toggle_panel("tags-from-files"));
+        action("close-album", Self::close_album);
 
-        // Select CD profile by default
-        imp.profile_cd_list
-            .select_row(imp.profile_cd_list.row_at_index(0).as_ref());
+        if let Some(app) = self.application() {
+            app.set_accels_for_action("win.open-folder", &["<Control>o"]);
+            app.set_accels_for_action("win.open-files", &["<Control><Shift>o"]);
+            app.set_accels_for_action("win.save", &["<Control>s"]);
+        }
+    }
+
+    fn set_action_enabled(&self, name: &str, enabled: bool) {
+        if let Some(a) = self.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            a.set_enabled(enabled);
+        }
+    }
+
+    /// Dostupnost akcija prema stanju albuma (prazan, CUE, izmene, konverzija u toku).
+    fn update_actions(&self) {
+        let imp = self.imp();
+        let busy = imp.progress_box.is_visible() || imp.saving.get();
+        let has = !imp.session.is_empty();
+        let dirty = imp.session.is_dirty();
+        let cue = imp.session.is_cue();
+
+        self.set_action_enabled("open-folder", !busy);
+        self.set_action_enabled("open-files", !busy);
+        self.set_action_enabled("convert", has && !busy);
+        self.set_action_enabled("save", dirty && !busy);
+        self.set_action_enabled("revert", dirty && !busy);
+        self.set_action_enabled("edit-album", has && !busy);
+        // CUE numere su virtuelne (jedan fizički fajl) — rename i alati po imenu
+        // fajla ne mogu da rade; MusicBrainz posle split-a (konverzije).
+        self.set_action_enabled("musicbrainz", has && !cue && !busy);
+        self.set_action_enabled("rename", has && !cue && !busy);
+        self.set_action_enabled("tags-from-filenames", has && !cue && !busy);
+        self.set_action_enabled("close-album", has && !busy);
+
+        // Glavna akcija prati stanje albuma: format koji treba konvertovati →
+        // Convert… je istaknut; inače je glavna akcija Save (donja traka).
+        if has && imp.session.needs_conversion() {
+            imp.convert_button.add_css_class("suggested-action");
+        } else {
+            imp.convert_button.remove_css_class("suggested-action");
+        }
+    }
+
+    /// Zatvara album (lista prazna); nesačuvane izmene → pitanje.
+    fn close_album(&self) {
+        if !self.imp().session.is_dirty() {
+            self.imp().session.clear();
+            return;
+        }
+        let dialog = adw::AlertDialog::new(
+            Some("Discard Unsaved Changes?"),
+            Some("The album has tag changes that weren't written to the files."),
+        );
+        dialog.add_response("cancel", "_Cancel");
+        dialog.add_response("discard", "_Discard");
+        dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        dialog.connect_response(
+            Some("discard"),
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_, _| window.imp().session.clear()
+            ),
+        );
+        dialog.present(Some(self));
+    }
+
+    /// Zatvaranje prozora sa nesačuvanim izmenama: Save / Discard / Cancel.
+    pub(crate) fn ask_save_before_close(&self) {
+        let dialog = adw::AlertDialog::new(
+            Some("Save Changes?"),
+            Some("The album has tag changes that weren't written to the files. Changes which are not saved will be permanently lost."),
+        );
+        dialog.add_response("cancel", "_Cancel");
+        dialog.add_response("discard", "_Discard");
+        dialog.add_response("save", "_Save");
+        dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+        dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("save"));
+        dialog.set_close_response("cancel");
+        dialog.connect_response(
+            None,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_, response| match response {
+                    "discard" => {
+                        window.imp().force_close.set(true);
+                        window.close();
+                    }
+                    "save" => window.save_then(|w| {
+                        w.imp().force_close.set(true);
+                        w.close();
+                    }),
+                    _ => {}
+                }
+            ),
+        );
+        dialog.present(Some(self));
     }
 
     fn open_files_chooser(&self) {
@@ -331,8 +347,6 @@ impl FlacsmithWindow {
         // zamrzne kod velikih albuma (npr. 200+ MP3). Widgete gradimo na glavnom
         // threadu kad podaci stignu (GTK widgeti nisu Send).
         let n = files.len();
-        imp.choose_files_button.set_sensitive(false);
-        imp.choose_folder_button.set_sensitive(false);
         let toast = adw::Toast::new(&format!(
             "Reading {} file{}…",
             n,
@@ -377,9 +391,6 @@ impl FlacsmithWindow {
                         None => glib::ControlFlow::Continue,
                         Some(all) => {
                             window.finish_add_files(all, replace);
-                            let imp = window.imp();
-                            imp.choose_files_button.set_sensitive(true);
-                            imp.choose_folder_button.set_sensitive(true);
                             glib::ControlFlow::Break
                         }
                     }
@@ -417,10 +428,6 @@ impl FlacsmithWindow {
         }
     }
 
-    fn remove_all_files(&self) {
-        self.imp().session.clear();
-    }
-
     /// Veže prozor za signale sesije — jedino mesto gde stanje albuma pokreće UI.
     fn setup_session(&self) {
         let session = self.imp().session.clone();
@@ -433,7 +440,7 @@ impl FlacsmithWindow {
             #[weak(rename_to = window)]
             self,
             move |_| {
-                window.refresh_file_list_display();
+                window.rebuild_track_list();
                 window.update_album_header();
             }
         ));
@@ -445,108 +452,63 @@ impl FlacsmithWindow {
         session.connect_dirty_notify(glib::clone!(
             #[weak(rename_to = window)]
             self,
-            move |_| window.update_write_tags_state()
+            move |_| window.on_dirty_changed()
         ));
     }
 
-    /// Skup numera se promenio: redovi liste, prazan ekran, alati, header, monitori.
+    /// Skup numera se promenio: lista, prazan ekran, header, akcije, monitori.
     fn on_files_changed(&self) {
         let imp = self.imp();
-        self.sync_file_rows();
+        self.rebuild_track_list();
         self.sync_browser_loaded();
-
         let empty = imp.session.is_empty();
         imp.content_stack
             .set_visible_child_name(if empty { "empty" } else { "files" });
-        imp.tag_edit_row.set_sensitive(!empty);
-
-        // Kod CUE albuma numere su virtuelne — na disku je jedan fizički fajl.
-        // File Edit, Tags from Files i Online Lookup ne mogu da rade na CUE albumima.
-        let is_cue = imp.session.is_cue();
-        let cue_tooltip = "Unavailable for CUE albums (virtual tracks, single physical file)";
-        for (row, tip) in [
-            (&imp.file_edit_row, "Rename files by tag pattern"),
-            (&imp.tags_from_files_row, "Fill tags by parsing track filenames"),
-            (&imp.online_lookup_row, "Search MusicBrainz for album tags"),
-        ] {
-            row.set_sensitive(!empty && !is_cue);
-            row.set_tooltip_text(Some(if is_cue { cue_tooltip } else { tip }));
+        if empty {
+            // Paneli (privremeni) nemaju šta da prikažu.
+            if let Some(e) = imp.editor.borrow().as_ref() {
+                e.split.set_show_sidebar(false);
+            }
         }
-
-        self.update_button_states();
         self.update_album_header();
-        self.update_conversion_info();
-        self.update_write_tags_state();
-
+        self.on_dirty_changed();
         // Prati foldere učitanih fajlova — obrisan fajl nestaje iz liste.
         self.setup_file_monitors();
     }
 
-    /// Redovi liste prate sesiju: postojeći `FileRow`-ovi (i njihovi checkbox-ovi)
-    /// se zadržavaju, novi se prave, uklonjeni nestaju; redosled = sesija.
-    fn sync_file_rows(&self) {
+    /// Nesačuvane izmene: donja traka Save/Revert, "•" u naslovu, akcije.
+    fn on_dirty_changed(&self) {
         let imp = self.imp();
-        let mut rows: std::collections::HashMap<u64, FileRow> = std::collections::HashMap::new();
-        while let Some(row) = imp.file_list.first_child() {
-            if let Some(list_row) = row.downcast_ref::<gtk::ListBoxRow>() {
-                if let Some(file_row) = list_row.child().and_downcast::<FileRow>() {
-                    list_row.set_child(None::<&gtk::Widget>);
-                    rows.insert(file_row.id(), file_row);
-                }
-            }
-            imp.file_list.remove(&row);
-        }
+        let dirty = imp.session.is_dirty();
+        imp.save_revealer.set_reveal_child(dirty);
+        self.update_window_title();
+        self.update_actions();
+    }
 
-        let tag_mode = imp.tag_view_mode.get();
-        for f in imp.session.files().iter() {
-            let file_row = rows.remove(&f.id).unwrap_or_else(|| self.new_file_row(f, tag_mode));
-            imp.file_list.append(&file_row);
+    fn update_window_title(&self) {
+        let imp = self.imp();
+        match imp.session.title_and_artist() {
+            Some((album, artist)) => {
+                let title = if imp.session.is_dirty() { format!("• {album}") } else { album };
+                imp.window_title.set_title(&title);
+                imp.window_title.set_subtitle(&artist);
+            }
+            None => {
+                imp.window_title.set_title("Flacsmith");
+                imp.window_title.set_subtitle("");
+            }
         }
     }
 
-    fn new_file_row(&self, audio_file: &AudioFile, tag_mode: bool) -> FileRow {
-        let file_row = FileRow::new(audio_file, tag_mode);
-        let id = audio_file.id;
-        file_row.imp().remove_button.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.imp().session.remove(&std::iter::once(id).collect());
-            }
-        ));
-        file_row.imp().checkbox.connect_toggled(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                window.update_button_states();
-                window.update_conversion_info();
-            }
-        ));
-        file_row
-    }
-
-    fn start_conversion(&self) {
-        let selected = self.get_selected_files();
-
+    /// Konverzija izabranih numera (iz Convert dijaloga) u dati profil.
+    fn start_conversion(&self, selected: Vec<AudioFile>, selected_profile: ConversionProfile) {
         if selected.is_empty() {
             return;
         }
-
-        // Load settings
         let settings = AppSettings::load();
-
-        // Show progress box
         let imp = self.imp();
-        imp.progress_box.set_visible(true);
-        imp.progress_bar.set_fraction(0.0);
-        imp.current_file_label.set_label("Preparing conversion...");
-
-        // Disable buttons during conversion
-        imp.convert_button.set_sensitive(false);
-        imp.remove_files_button.set_sensitive(false);
-
-        // Get selected profile
-        let selected_profile = *imp.selected_profile.borrow();
+        imp.selected_profile.replace(selected_profile);
+        self.set_converting(true);
 
         // Efektivni cover za output:
         // 1. Eksplicitno postavljen fajl (cover.jpg, DnD) → koristimo direktno.
@@ -554,7 +516,7 @@ impl FlacsmithWindow {
         //    (ffmpeg bi bio spor čitajući ceo veliki FLAC za svaku numeru).
         // 3. Ništa → bez cover-a u izlazu.
         let effective_cover = match imp.session.cover() {
-            CoverSource::Staged(p) => Some(p),
+            CoverSource::Staged(p) | CoverSource::Folder(p) => Some(p),
             CoverSource::Embedded(src) => AudioFile::read_embedded_cover(&src).and_then(|bytes| {
                 let ext = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "png" } else { "jpg" };
                 let tmp = std::env::temp_dir().join(format!("flacsmith_cover.{}", ext));
@@ -584,9 +546,7 @@ impl FlacsmithWindow {
         // Provera: ako `Original/` već postoji u nekom root-u → prekid + toast.
         for root in &roots {
             if root.join("Original").exists() {
-                imp.progress_box.set_visible(false);
-                imp.convert_button.set_sensitive(true);
-                imp.remove_files_button.set_sensitive(true);
+                self.set_converting(false);
                 let toast = adw::Toast::new(
                     "An 'Original' folder already exists — move or remove it before converting.",
                 );
@@ -654,9 +614,7 @@ impl FlacsmithWindow {
 
         if let Some(err) = move_error {
             eprintln!("{}", err);
-            imp.progress_box.set_visible(false);
-            imp.convert_button.set_sensitive(true);
-            imp.remove_files_button.set_sensitive(true);
+            self.set_converting(false);
             let toast = adw::Toast::new(&err);
             toast.set_timeout(6);
             imp.toast_overlay.add_toast(toast);
@@ -711,30 +669,20 @@ impl FlacsmithWindow {
                                 .unwrap_or_else(|| "unknown time".to_string());
 
                             let settings = AppSettings::load();
+                            window.set_converting(false);
 
-                            // Hide progress
-                            imp.progress_box.set_visible(false);
-                            imp.current_file_label.set_label("");
-
-                            // Re-enable buttons
-                            imp.convert_button.set_sensitive(true);
-                            imp.remove_files_button.set_sensitive(true);
-
+                            // `Original/`: automatski obriši (Convert dijalog → "Delete
+                            // originals"), ili ponudi brisanje kroz toast.
                             let orig_dirs = imp.pending_original_dirs.borrow().clone();
                             if settings.delete_originals {
-                                // Auto-briši `Original/` — ručno dugme ostaje neaktivno.
                                 for d in &orig_dirs {
                                     if let Err(e) = std::fs::remove_dir_all(d) {
                                         eprintln!("Failed to delete {:?}: {}", d, e);
                                     }
                                 }
                                 imp.pending_original_dirs.borrow_mut().clear();
-                                imp.delete_originals_button.set_sensitive(false);
-                            } else {
-                                // Ručno brisanje — aktiviraj dugme u sidebar headerbaru.
-                                imp.delete_originals_button
-                                    .set_sensitive(orig_dirs.iter().any(|d| d.exists()));
                             }
+                            let can_delete = orig_dirs.iter().any(|d| d.exists());
 
                             // Auto-reload konvertovanih (+ opciono nekonvertovanih).
                             if success_count > 0 {
@@ -753,13 +701,25 @@ impl FlacsmithWindow {
                             // Show toast notifications
                             if success_count > 0 {
                                 let message = format!(
-                                    "Converted {} file{} in {}",
+                                    "Converted {} track{} in {}",
                                     success_count,
                                     if success_count == 1 { "" } else { "s" },
                                     elapsed
                                 );
                                 let toast = adw::Toast::new(&message);
-                                toast.set_timeout(5);
+                                if can_delete {
+                                    // Originali su u `Original/` — brisanje je ponuđeno
+                                    // ovde (pa potvrđeno), ne kroz stalno dugme.
+                                    toast.set_button_label(Some("Delete Originals…"));
+                                    toast.set_timeout(10);
+                                    toast.connect_button_clicked(glib::clone!(
+                                        #[weak]
+                                        window,
+                                        move |_| window.show_delete_originals_dialog()
+                                    ));
+                                } else {
+                                    toast.set_timeout(5);
+                                }
                                 imp.toast_overlay.add_toast(toast);
                             }
 
@@ -850,127 +810,58 @@ impl FlacsmithWindow {
         session.remove(&missing);
     }
 
-    /// Popup (isti obrazac kao MB preview): spisak fajlova u `Original/` folderu(ima)
-    /// koji će biti obrisani, sa Cancel/Delete dugmadima.
+    /// Potvrda brisanja `Original/` foldera poslednje konverzije (stvaran gubitak
+    /// podataka → destructive).
     fn show_delete_originals_dialog(&self) {
-        let imp = self.imp();
-        let dirs = imp.pending_original_dirs.borrow().clone();
+        let dirs: Vec<PathBuf> = self
+            .imp()
+            .pending_original_dirs
+            .borrow()
+            .iter()
+            .filter(|d| d.exists())
+            .cloned()
+            .collect();
         if dirs.is_empty() {
             return;
         }
+        let count: usize = dirs
+            .iter()
+            .filter_map(|d| std::fs::read_dir(d).ok())
+            .map(|rd| rd.flatten().filter(|e| e.path().is_file()).count())
+            .sum();
+        let folders = dirs
+            .iter()
+            .map(|d| glib::markup_escape_text(&d.to_string_lossy()).to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
 
-        // Skupi imena fajlova u Original/ folderima.
-        let mut entries: Vec<String> = Vec::new();
-        for d in &dirs {
-            if let Ok(rd) = std::fs::read_dir(d) {
-                for e in rd.flatten() {
-                    if e.path().is_file() {
-                        entries.push(e.file_name().to_string_lossy().to_string());
-                    }
-                }
-            }
-        }
-        entries.sort();
-
-        let dialog = adw::Dialog::new();
-        dialog.set_title("Delete Originals");
-        dialog.set_content_width(560);
-        dialog.set_content_height(600);
-
-        let tv = adw::ToolbarView::new();
-        let header = adw::HeaderBar::new();
-        header.set_show_end_title_buttons(false);
-        header.set_title_widget(Some(&adw::WindowTitle::new("Delete Originals", "")));
-        tv.add_top_bar(&header);
-
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        body.set_margin_top(16);
-        body.set_margin_bottom(16);
-        body.set_margin_start(16);
-        body.set_margin_end(16);
-
-        let heading = gtk::Label::new(Some(&format!(
-            "These {} file{} will be permanently deleted:",
-            entries.len(),
-            if entries.len() == 1 { "" } else { "s" }
-        )));
-        heading.set_halign(gtk::Align::Start);
-        heading.set_xalign(0.0);
-        heading.set_wrap(true);
-        heading.add_css_class("heading");
-        body.append(&heading);
-
-        let list = gtk::ListBox::new();
-        list.set_selection_mode(gtk::SelectionMode::None);
-        list.set_show_separators(false);
-        list.add_css_class("background");
-        for name in &entries {
-            let row = gtk::ListBoxRow::new();
-            row.set_selectable(false);
-            row.set_activatable(false);
-            let lbl = gtk::Label::new(Some(name));
-            lbl.set_halign(gtk::Align::Start);
-            lbl.set_xalign(0.0);
-            lbl.set_margin_top(6);
-            lbl.set_margin_bottom(6);
-            lbl.set_margin_start(8);
-            lbl.set_margin_end(8);
-            row.set_child(Some(&lbl));
-            list.append(&row);
-        }
-
-        let scroll = gtk::ScrolledWindow::new();
-        scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
-        scroll.set_vexpand(true);
-        scroll.set_child(Some(&list));
-
-        let frame = gtk::Frame::new(None);
-        frame.set_vexpand(true);
-        frame.add_css_class("card");
-        frame.add_css_class("view");
-        frame.set_child(Some(&scroll));
-        body.append(&frame);
-
-        tv.set_content(Some(&body));
-
-        // Donja traka: Cancel + Delete (destructive).
-        let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        bottom.set_homogeneous(true);
-        bottom.set_margin_top(12);
-        bottom.set_margin_bottom(12);
-        bottom.set_margin_start(12);
-        bottom.set_margin_end(12);
-        let cancel_btn = gtk::Button::with_label("Cancel");
-        let delete_btn = gtk::Button::with_label("Delete");
-        delete_btn.add_css_class("destructive-action");
-        bottom.append(&cancel_btn);
-        bottom.append(&delete_btn);
-        tv.add_bottom_bar(&bottom);
-
-        dialog.set_child(Some(&tv));
-
-        cancel_btn.connect_clicked(glib::clone!(
-            #[weak]
-            dialog,
-            move |_| {
-                dialog.close();
-            }
-        ));
-        delete_btn.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            #[weak]
-            dialog,
-            move |_| {
-                window.delete_original_dirs();
-                dialog.close();
-            }
-        ));
-
+        let dialog = adw::AlertDialog::new(
+            Some("Delete Original Files?"),
+            Some(&format!(
+                "{} file{} in the “Original” folder will be permanently deleted:\n\n{}",
+                count,
+                if count == 1 { "" } else { "s" },
+                folders
+            )),
+        );
+        dialog.set_body_use_markup(true);
+        dialog.add_response("cancel", "_Cancel");
+        dialog.add_response("delete", "_Delete");
+        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        dialog.connect_response(
+            Some("delete"),
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_, _| window.delete_original_dirs()
+            ),
+        );
         dialog.present(Some(self));
     }
 
-    /// Obriši `Original/` folder(e) tekuće sesije i deaktiviraj dugme.
+    /// Obriši `Original/` folder(e) poslednje konverzije.
     fn delete_original_dirs(&self) {
         let imp = self.imp();
         let dirs = imp.pending_original_dirs.borrow().clone();
@@ -982,7 +873,6 @@ impl FlacsmithWindow {
             }
         }
         imp.pending_original_dirs.borrow_mut().clear();
-        imp.delete_originals_button.set_sensitive(false);
         if ok > 0 {
             let toast = adw::Toast::new("Original files deleted");
             toast.set_timeout(4);
@@ -990,99 +880,37 @@ impl FlacsmithWindow {
         }
     }
 
-    /// Id-jevi čekiranih redova (checkbox-ovi važe za konverziju).
-    fn checked_ids(&self) -> std::collections::HashSet<u64> {
+    /// Tokom konverzije: traka napretka, akcije isključene.
+    fn set_converting(&self, on: bool) {
         let imp = self.imp();
-        let mut ids = std::collections::HashSet::new();
-        let mut child = imp.file_list.first_child();
-        while let Some(row) = child {
-            // ListBox pakuje naš FileRow u GtkListBoxRow.
-            if let Some(file_row) = row.first_child().and_downcast::<FileRow>() {
-                if file_row.is_selected() {
-                    ids.insert(file_row.id());
-                }
-            }
-            child = row.next_sibling();
+        imp.progress_box.set_visible(on);
+        if on {
+            imp.progress_bar.set_fraction(0.0);
+            imp.progress_bar.set_text(None);
+            imp.current_file_label.set_label("Converting…");
         }
-        ids
+        self.update_actions();
     }
 
-    fn update_button_states(&self) {
+    fn save(&self) {
+        self.save_then(|_| {});
+    }
+
+    /// Save: upisuje sve nesačuvane izmene (tagovi + omot) u fajlove, u pozadini;
+    /// `then` se poziva posle uspešnog upisa.
+    fn save_then(&self, then: impl Fn(&Self) + 'static) {
         let imp = self.imp();
-        imp.remove_files_button.set_sensitive(!imp.session.is_empty());
-        imp.convert_button.set_sensitive(!self.checked_ids().is_empty());
-    }
-
-    /// Čekirane numere, redom kao u listi.
-    fn get_selected_files(&self) -> Vec<AudioFile> {
-        let ids = self.checked_ids();
-        self.imp()
-            .session
-            .files()
-            .iter()
-            .filter(|f| ids.contains(&f.id))
-            .cloned()
-            .collect()
-    }
-
-    /// Zeleno + aktivno kad ima šta da se upiše u original; inače sivo i isključeno.
-    /// Sinhronizuje obe Write Tags kopije (headerbar + donja traka).
-    fn update_write_tags_state(&self) {
-        let imp = self.imp();
-        let dirty = imp.session.is_dirty();
-        // Oba (headerbar + donje): flat dugme sa suptilnim zelenim tintom kad ima izmena.
-        for btn in [
-            imp.write_tags_button.get(),
-            imp.write_tags_button_bottom.get(),
-        ] {
-            btn.set_sensitive(dirty);
-            if dirty {
-                btn.add_css_class("write-tags-dirty");
-            } else {
-                btn.remove_css_class("write-tags-dirty");
-            }
+        if imp.saving.get() {
+            return;
         }
-    }
-
-    /// Reaguj na promenu sidebar taba: kontekstualno donje dugme + prikaz glavne liste.
-    /// Conversion → Convert Files + imena fajlova; Tags → Write Tags + tagovi.
-    fn update_bottom_action_button(&self) {
-        let imp = self.imp();
-        let on_tags = imp
-            .sidebar_view_stack
-            .visible_child_name()
-            .map(|n| n == "tags")
-            .unwrap_or(false);
-        imp.convert_button.set_visible(!on_tags);
-        imp.write_tags_button_bottom.set_visible(on_tags);
-
-        // Naslov u header baru prati mod.
-        imp.content_page
-            .set_title(if on_tags { "Tagger" } else { "Converter" });
-
-        // Glavna lista: Tags tab prikazuje tagove, Conversion imena fajlova.
-        if imp.tag_view_mode.get() != on_tags {
-            imp.tag_view_mode.set(on_tags);
-            self.refresh_file_list_display();
-        }
-    }
-
-    /// Upiše trenutne (Apply-ovane) tagove + cover u ORIGINALNE FLAC fajlove.
-    /// Radi u pozadini (može pisati cover u više fajlova) + toast po završetku.
-    fn write_tags_to_originals(&self) {
-        let imp = self.imp();
         let files: Vec<AudioFile> = imp.session.files().clone();
         if files.is_empty() {
             return;
         }
         let cover = imp.session.cover_bytes();
-
         let wrote_cover = cover.is_some();
-        imp.write_tags_button.set_sensitive(false);
-        imp.write_tags_button_bottom.set_sensitive(false);
-        let toast = adw::Toast::new("Writing tags…");
-        toast.set_timeout(2);
-        imp.toast_overlay.add_toast(toast);
+        imp.saving.set(true);
+        self.update_actions();
 
         let settings = AppSettings::load();
         let clean = settings.clean_foreign_tags;
@@ -1095,39 +923,36 @@ impl FlacsmithWindow {
         });
 
         glib::timeout_add_local(
-            std::time::Duration::from_millis(150),
+            std::time::Duration::from_millis(100),
             glib::clone!(
                 #[weak(rename_to = window)]
                 self,
                 #[upgrade_or]
                 glib::ControlFlow::Break,
                 move || {
-                    let res = result.lock().unwrap().take();
-                    match res {
-                        None => glib::ControlFlow::Continue,
-                        Some(r) => {
-                            let imp = window.imp();
-                            imp.write_tags_button.set_sensitive(true);
-                            imp.write_tags_button_bottom.set_sensitive(true);
-                            let msg = match r {
-                                Ok(n) => {
-                                    // Fajlovi sad sadrže tagove + omot → novo sačuvano stanje.
-                                    imp.session.mark_saved(wrote_cover);
-                                    window.update_write_tags_state();
-                                    format!(
-                                        "Wrote tags to {} file{}",
-                                        n,
-                                        if n == 1 { "" } else { "s" }
-                                    )
-                                }
-                                Err(e) => format!("Failed to write tags — {}", e),
-                            };
-                            let toast = adw::Toast::new(&msg);
-                            toast.set_timeout(4);
+                    let Some(r) = result.lock().unwrap().take() else {
+                        return glib::ControlFlow::Continue;
+                    };
+                    let imp = window.imp();
+                    imp.saving.set(false);
+                    match r {
+                        Ok(_) => {
+                            // Fajlovi sad sadrže tagove + omot → novo sačuvano stanje.
+                            imp.session.mark_saved(wrote_cover);
+                            window.update_actions();
+                            let toast = adw::Toast::new("Changes saved");
+                            toast.set_timeout(2);
                             imp.toast_overlay.add_toast(toast);
-                            glib::ControlFlow::Break
+                            then(&window);
+                        }
+                        Err(e) => {
+                            window.update_actions();
+                            let toast = adw::Toast::new(&format!("Could not save — {}", e));
+                            toast.set_timeout(6);
+                            imp.toast_overlay.add_toast(toast);
                         }
                     }
+                    glib::ControlFlow::Break
                 }
             ),
         );
@@ -1265,219 +1090,48 @@ impl FlacsmithWindow {
         }
     }
 
+    /// Zaglavlje albuma: naslov, "izvođač · godina · žanr", "N numera · trajanje ·
+    /// format · veličina" (+ naslov prozora).
     fn update_album_header(&self) {
         let imp = self.imp();
-
-        let (album, artist, format, count) = {
-            let audio_files = imp.session.files();
-
-            if audio_files.is_empty() {
-                imp.album_header_box.set_visible(false);
-                return;
-            }
-
-            let first = audio_files.first().unwrap();
-            let artist = first
-                .album_artist
-                .clone()
-                .or_else(|| first.artist.clone())
-                .unwrap_or_else(|| "Unknown Artist".to_string());
-            let album = first
-                .album
-                .clone()
-                .unwrap_or_else(|| "Unknown Album".to_string());
-            let format = format!("{} · {}", first.quality_string(), first.codec);
-            let count = audio_files.len();
-            (album, artist, format, count)
-        };
-
-        // Album naslov gore (krupno), artist ispod, treća linija: broj numera + format.
-        imp.album_title_label.set_label(&album);
-        imp.album_artist_label.set_label(&artist);
-        let tracks_word = if count == 1 { "track" } else { "tracks" };
-        imp.album_meta_label
-            .set_label(&format!("{} {} · {}", count, tracks_word, format));
-
-        imp.album_header_box.set_visible(true);
-    }
-
-    fn update_conversion_info(&self) {
-        let imp = self.imp();
-
-        // INPUT = sve dodate pesme (ne menja se selekcijom).
-        // OUTPUT = samo selektovane pesme (broj + procenjena veličina).
-        let selected = self.get_selected_files();
-        let all = imp.session.files();
-
-        let all_count = all.len();
-        let selected_count = selected.len();
-
-        if all_count == 0 {
-            // Ništa nije učitano — sve resetuj.
-            imp.input_tracks_row.set_title("Input: 0 tracks");
-            imp.input_tracks_row.set_subtitle("—");
-            imp.input_duration_row.set_subtitle("—");
-            imp.input_size_row.set_subtitle("—");
-            imp.output_tracks_row.set_title("Output: 0 tracks");
-            imp.output_size_row.set_subtitle("—");
-            imp.output_ratio_row.set_subtitle("—");
+        self.update_window_title();
+        let Some((album, artist)) = imp.session.title_and_artist() else {
             return;
-        }
-
-        // ---- INPUT (sve pesme) ----
-        let input_total_size: u64 = all.iter().map(|f| f.file_size).sum();
-
-        // Estimate duration (rough estimate: 10MB per minute for Hi-Res FLAC)
-        let estimated_duration_mins = (input_total_size as f64 / (10.0 * 1024.0 * 1024.0)) as u64;
-        let duration_text = if estimated_duration_mins < 60 {
-            format!("{} min", estimated_duration_mins)
-        } else {
-            let hours = estimated_duration_mins / 60;
-            let mins = estimated_duration_mins % 60;
-            format!("{}h {}min", hours, mins)
         };
+        let (line2, line3) = {
+            let files = imp.session.files();
+            let first = &files[0];
+            let mut l2 = vec![artist];
+            l2.extend(first.year.clone().filter(|s| !s.trim().is_empty()));
+            l2.extend(first.genre.clone().filter(|s| !s.trim().is_empty()));
 
-        let tracks_text = if all_count == 1 {
-            "Input: 1 track".to_string()
-        } else {
-            format!("Input: {} tracks", all_count)
-        };
-        imp.input_tracks_row.set_title(&tracks_text);
-
-        // Format info from first file (assume all files have same format)
-        if let Some(first_file) = all.first() {
-            let format_text =
-                format!("{} {}", first_file.quality_string(), first_file.codec);
-            imp.input_tracks_row.set_subtitle(&format_text);
-            let codec_text = format!(
-                "{} ({})",
-                if first_file.lossless { "Lossless" } else { "Lossy" },
-                first_file.codec
-            );
-            imp.input_codec_row.set_subtitle(&codec_text);
-        } else {
-            imp.input_tracks_row.set_subtitle("—");
-            imp.input_codec_row.set_subtitle("—");
-        }
-
-        imp.input_duration_row.set_subtitle(&duration_text);
-        imp.input_size_row
-            .set_subtitle(&Self::format_file_size(input_total_size));
-
-        // ---- OUTPUT (samo selektovane pesme) ----
-        let selected_profile = *imp.selected_profile.borrow();
-
-        let output_tracks_text = if selected_count == 1 {
-            "Output: 1 track".to_string()
-        } else {
-            format!("Output: {} tracks", selected_count)
-        };
-        imp.output_tracks_row.set_title(&output_tracks_text);
-        imp.output_tracks_row
-            .set_subtitle(selected_profile.description());
-
-        if selected_count == 0 {
-            // Ništa nije selektovano — nema izlaza.
-            imp.output_size_row.set_subtitle("—");
-            imp.output_ratio_row.set_subtitle("—");
-        } else {
-            let selected_total_size: u64 = selected.iter().map(|f| f.file_size).sum();
-
-            // Estimate output size based on profile and input format
-            let (avg_bit_depth, avg_sample_rate) = if let Some(first_file) = selected.first() {
-                (first_file.bit_depth as u32, first_file.sample_rate)
-            } else {
-                (24, 96000) // Default to Hi-Res if unknown
-            };
-            let estimated_output_size = Self::estimate_output_size(
-                selected_total_size,
-                selected_profile,
-                avg_bit_depth,
-                avg_sample_rate,
-            );
-            imp.output_size_row.set_subtitle(&format!(
-                "~{}",
-                Self::format_file_size(estimated_output_size)
-            ));
-
-            // Compression ratio: selektovani izlaz vs selektovani ulaz
-            let ratio = if selected_total_size > 0 {
-                ((selected_total_size as f64 - estimated_output_size as f64)
-                    / selected_total_size as f64)
-                    * 100.0
-            } else {
-                0.0
-            };
-            let ratio_text = if ratio > 0.0 {
-                format!("↓ {:.0}% smaller", ratio)
-            } else {
-                format!("↑ {:.0}% larger", -ratio)
-            };
-            imp.output_ratio_row.set_subtitle(&ratio_text);
-        }
-
-        // Output codec type
-        let codec_type = match selected_profile {
-            ConversionProfile::CdQualityFlac => "Lossless (FLAC)",
-            ConversionProfile::StandardMp3 => "Lossy (MP3)",
-            ConversionProfile::HighQualityOpus => "Lossy (Opus)",
-        };
-        imp.output_codec_row.set_subtitle(codec_type);
-    }
-
-    fn format_file_size(bytes: u64) -> String {
-        const KB: u64 = 1024;
-        const MB: u64 = KB * 1024;
-        const GB: u64 = MB * 1024;
-
-        if bytes >= GB {
-            format!("{:.2} GB", bytes as f64 / GB as f64)
-        } else if bytes >= MB {
-            format!("{:.1} MB", bytes as f64 / MB as f64)
-        } else if bytes >= KB {
-            format!("{:.1} KB", bytes as f64 / KB as f64)
-        } else {
-            format!("{} B", bytes)
-        }
-    }
-
-    fn estimate_output_size(
-        input_size: u64,
-        profile: ConversionProfile,
-        input_bit_depth: u32,
-        input_sample_rate: u32,
-    ) -> u64 {
-        // Check if input is already CD quality (16-bit/44.1kHz)
-        let is_cd_quality = input_bit_depth <= 16 && input_sample_rate <= 44100;
-
-        // Estimate input MB per minute based on format
-        // CD FLAC (16/44.1) ≈ 10 MB/min, Hi-Res (24/96) ≈ 25-30 MB/min
-        let input_mb_per_min: f64 = if is_cd_quality { 10.0 } else { 25.0 };
-
-        // Estimate duration in minutes
-        let estimated_minutes = (input_size as f64) / (input_mb_per_min * 1024.0 * 1024.0);
-
-        match profile {
-            ConversionProfile::CdQualityFlac => {
-                if is_cd_quality {
-                    // Already CD quality - output will be roughly same size
-                    input_size
-                } else {
-                    // Hi-Res to CD: ~10 MB/min for CD FLAC
-                    (estimated_minutes * 10.0 * 1024.0 * 1024.0) as u64
-                }
+            let n = files.len();
+            let total_ms: u64 = files.iter().map(|f| f.duration_ms()).sum();
+            // CUE numere dele fajl — veličina po fizičkom fajlu.
+            let mut seen = std::collections::HashSet::new();
+            let size: u64 = files
+                .iter()
+                .filter(|f| seen.insert(f.path.clone()))
+                .map(|f| std::fs::metadata(&f.path).map(|m| m.len()).unwrap_or(f.file_size))
+                .sum();
+            let mut l3 = vec![format!("{} track{}", n, if n == 1 { "" } else { "s" })];
+            if total_ms > 0 {
+                l3.push(format_total_duration(total_ms));
             }
-            ConversionProfile::StandardMp3 => {
-                // MP3 320kbps = 320/8 KB/s = 40 KB/s = 2.4 MB/min
-                // Output size depends only on duration, not input quality
-                (estimated_minutes * 2.4 * 1024.0 * 1024.0) as u64
-            }
-            ConversionProfile::HighQualityOpus => {
-                // Opus 512kbps = 512/8 KB/s = 64 KB/s = 3.84 MB/min
-                // Output size depends only on duration, not input quality
-                (estimated_minutes * 3.84 * 1024.0 * 1024.0) as u64
-            }
-        }
+            // Format: zajednički, ili "Mixed formats".
+            let fmt = |f: &AudioFile| format!("{} {}", f.codec, f.quality_string());
+            let first_fmt = fmt(first);
+            l3.push(if files.iter().all(|f| fmt(f) == first_fmt) {
+                first_fmt
+            } else {
+                "Mixed formats".to_string()
+            });
+            l3.push(format_file_size(size));
+            (l2.join(" · "), l3.join(" · "))
+        };
+        imp.album_title_label.set_label(&album);
+        imp.album_artist_label.set_label(&line2);
+        imp.album_meta_label.set_label(&line3);
     }
 
     /// Cover thumbnail: klik za izbor slike + drop slike. Stage-uje cover u memoriji.
@@ -1980,14 +1634,11 @@ impl FlacsmithWindow {
                 overlay.connect_show_sidebar_notify(glib::clone!(
                     #[weak]
                     sidebar_page,
-                    #[weak(rename_to = window)]
-                    self,
                     move |ov| {
                         if ov.shows_sidebar() {
                             sidebar_page.add_css_class("dimmed");
                         } else {
                             sidebar_page.remove_css_class("dimmed");
-                            window.deselect_tool_rows();
                         }
                     }
                 ));
@@ -2181,16 +1832,7 @@ impl FlacsmithWindow {
         ));
     }
 
-    /// Otvori panel na zadatoj stranici, ili zatvori ako je već otvorena.
-    /// Skida selekciju sa sva tri tool listboxa (poziva se pri zatvaranju panela).
-    fn deselect_tool_rows(&self) {
-        let imp = self.imp();
-        imp.tag_edit_list.unselect_all();
-        imp.file_edit_list.unselect_all();
-        imp.tags_from_files_list.unselect_all();
-        imp.online_lookup_list.unselect_all();
-    }
-
+    /// Otvori (privremeni) panel na zadatoj stranici, ili zatvori ako je već otvorena.
     fn toggle_panel(&self, page: &str) {
         let imp = self.imp();
         let editor = match imp.editor.borrow().clone() {
@@ -2210,21 +1852,9 @@ impl FlacsmithWindow {
                 .as_deref()
                 == Some(page);
 
-        // Uvek: unselect_all na sve, pa re-select ako otvaramo (isti pattern kao select_profile).
-        self.deselect_tool_rows();
-
         if already_showing {
             editor.split.set_show_sidebar(false);
             return;
-        }
-
-        // Eksplicitno selektuj odgovarajući red.
-        match page {
-            "tag-edit" => { imp.tag_edit_list.select_row(imp.tag_edit_list.row_at_index(0).as_ref()); }
-            "file-edit" => { imp.file_edit_list.select_row(imp.file_edit_list.row_at_index(0).as_ref()); }
-            "tags-from-files" => { imp.tags_from_files_list.select_row(imp.tags_from_files_list.row_at_index(0).as_ref()); }
-            "online-lookup" => { imp.online_lookup_list.select_row(imp.online_lookup_list.row_at_index(0).as_ref()); }
-            _ => {}
         }
 
         if let Some(stack) = imp.panel_stack.borrow().clone() {
@@ -2543,26 +2173,6 @@ impl FlacsmithWindow {
         editor.split.set_show_sidebar(false);
     }
 
-    /// Osveži prikaz redova u listi fajlova (npr. CUE naziv/broj posle editovanja).
-    fn refresh_file_list_display(&self) {
-        let imp = self.imp();
-        let files = imp.session.files();
-        let tag_mode = imp.tag_view_mode.get();
-
-        let mut child = imp.file_list.first_child();
-        while let Some(row) = child {
-            if let Some(widget) = row.first_child() {
-                if let Some(file_row) = widget.downcast_ref::<FileRow>() {
-                    let id = file_row.id();
-                    if let Some(af) = files.iter().find(|f| f.id == id) {
-                        file_row.refresh(af, tag_mode);
-                    }
-                }
-            }
-            child = row.next_sibling();
-        }
-    }
-
     fn open_cover_chooser(&self) {
         let file_chooser = gtk::FileChooserNative::new(
             Some("Choose Cover Image"),
@@ -2623,7 +2233,9 @@ impl FlacsmithWindow {
     fn update_cover_display(&self) {
         let imp = self.imp();
         let texture = match imp.session.cover() {
-            CoverSource::Staged(p) => gtk::gdk::Texture::from_file(&gio::File::for_path(&p)).ok(),
+            CoverSource::Staged(p) | CoverSource::Folder(p) => {
+                gtk::gdk::Texture::from_file(&gio::File::for_path(&p)).ok()
+            }
             CoverSource::Embedded(src) => {
                 AudioFile::read_embedded_cover(&src).and_then(texture_from_bytes)
             }
@@ -3542,68 +3154,6 @@ impl FlacsmithWindow {
             imp.toast_overlay.add_toast(adw::Toast::new(&msg));
         }
     }
-
-    fn setup_profile_selection(&self) {
-        let imp = self.imp();
-
-        // CD Quality profile
-        imp.profile_cd_list.connect_row_activated(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_, _| {
-                window.select_profile(ConversionProfile::CdQualityFlac);
-            }
-        ));
-
-        // MP3 profile
-        imp.profile_mp3_list.connect_row_activated(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_, _| {
-                window.select_profile(ConversionProfile::StandardMp3);
-            }
-        ));
-
-        // Opus profile
-        imp.profile_opus_list.connect_row_activated(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_, _| {
-                window.select_profile(ConversionProfile::HighQualityOpus);
-            }
-        ));
-    }
-
-    fn select_profile(&self, profile: ConversionProfile) {
-        let imp = self.imp();
-
-        // Update selected profile
-        imp.selected_profile.replace(profile);
-
-        // Deselect all profiles
-        imp.profile_cd_list.unselect_all();
-        imp.profile_mp3_list.unselect_all();
-        imp.profile_opus_list.unselect_all();
-
-        // Select the clicked profile
-        match profile {
-            ConversionProfile::CdQualityFlac => {
-                imp.profile_cd_list
-                    .select_row(imp.profile_cd_list.row_at_index(0).as_ref());
-            }
-            ConversionProfile::StandardMp3 => {
-                imp.profile_mp3_list
-                    .select_row(imp.profile_mp3_list.row_at_index(0).as_ref());
-            }
-            ConversionProfile::HighQualityOpus => {
-                imp.profile_opus_list
-                    .select_row(imp.profile_opus_list.row_at_index(0).as_ref());
-            }
-        }
-
-        // Update output info based on selected profile
-        self.update_conversion_info();
-    }
 }
 /// Selektuje sav tekst u polju kad dobije fokus (klik/Tab).
 fn add_select_all_on_focus<E>(editable: &E)
@@ -3934,5 +3484,30 @@ fn format_duration(duration: std::time::Duration) -> String {
         let hours = secs / 3600;
         let mins = (secs % 3600) / 60;
         format!("{} hr {} min", hours, mins)
+    }
+}
+
+/// Ukupno trajanje albuma: "48 min" / "1 h 12 min".
+fn format_total_duration(ms: u64) -> String {
+    let mins = (ms + 30_000) / 60_000;
+    if mins >= 60 {
+        format!("{} h {} min", mins / 60, mins % 60)
+    } else {
+        format!("{} min", mins.max(1))
+    }
+}
+
+pub(crate) fn format_file_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    const GB: u64 = MB * 1024;
+    if bytes >= GB {
+        format!("{:.2} GB", bytes as f64 / GB as f64)
+    } else if bytes >= MB {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    } else if bytes >= KB {
+        format!("{:.1} KB", bytes as f64 / KB as f64)
+    } else {
+        format!("{} B", bytes)
     }
 }

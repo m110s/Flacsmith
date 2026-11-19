@@ -72,99 +72,36 @@ pub struct TrackRow {
     pub title_row: adw::EntryRow,
 }
 
-#[derive(Debug, CompositeTemplate)]
+#[derive(Debug, Default, CompositeTemplate)]
 #[template(resource = "/org/flacsmith/Flacsmith/ui/window.ui")]
 pub struct FlacsmithWindow {
-    // Template children - UI elements
+    #[template_child]
+    pub content_page: TemplateChild<adw::NavigationPage>,
+    #[template_child]
+    pub window_title: TemplateChild<adw::WindowTitle>,
+    #[template_child]
+    pub convert_button: TemplateChild<gtk::Button>,
+    #[template_child]
+    pub toast_overlay: TemplateChild<adw::ToastOverlay>,
     #[template_child]
     pub content_stack: TemplateChild<gtk::Stack>,
 
+    /// Prazan ekran: isprekidana DnD zona.
     #[template_child]
     pub drop_area: TemplateChild<gtk::Box>,
-
-    #[template_child]
-    pub choose_files_button: TemplateChild<gtk::Button>,
-
-    #[template_child]
-    pub choose_folder_button: TemplateChild<gtk::Button>,
-
-    #[template_child]
-    pub file_list: TemplateChild<gtk::ListBox>,
-
-    #[template_child]
-    pub remove_files_button: TemplateChild<gtk::Button>,
-
-    /// Dugme u sidebar headerbaru (levo): briše `Original/` folder(e) tekuće sesije.
-    #[template_child]
-    pub delete_originals_button: TemplateChild<gtk::Button>,
-
-    #[template_child]
-    pub convert_button: TemplateChild<gtk::Button>,
-
-    #[template_child]
-    pub write_tags_button: TemplateChild<gtk::Button>,
-
-    /// Kontekstualno dugme u donjoj traci (vidljivo na Tags tabu, swap sa convert).
-    #[template_child]
-    pub write_tags_button_bottom: TemplateChild<gtk::Button>,
-
-    /// Tab stack levog sidebara (Conversion / Tags) — za swap donjeg dugmeta.
-    #[template_child]
-    pub sidebar_view_stack: TemplateChild<adw::ViewStack>,
-
-    /// Content NavigationPage — naslov se menja "Converter" ↔ "Tagger" po tabu.
-    #[template_child]
-    pub content_page: TemplateChild<adw::NavigationPage>,
 
     /// Files tab (sidebar) — kontejner u koji se ubacuje file browser + bookmarks.
     #[template_child]
     pub files_tab_box: TemplateChild<gtk::Box>,
     pub files_tab: RefCell<Option<crate::sidebar::FilesTab>>,
 
-    #[template_child]
-    pub tag_edit_list: TemplateChild<gtk::ListBox>,
-    #[template_child]
-    pub tag_edit_row: TemplateChild<adw::ActionRow>,
-
-    #[template_child]
-    pub file_edit_list: TemplateChild<gtk::ListBox>,
-    #[template_child]
-    pub file_edit_row: TemplateChild<adw::ActionRow>,
-
-    #[template_child]
-    pub tags_from_files_list: TemplateChild<gtk::ListBox>,
-    #[template_child]
-    pub tags_from_files_row: TemplateChild<adw::ActionRow>,
-
-    #[template_child]
-    pub online_lookup_list: TemplateChild<gtk::ListBox>,
-    #[template_child]
-    pub online_lookup_row: TemplateChild<adw::ActionRow>,
-
-    #[template_child]
-    pub progress_box: TemplateChild<gtk::Box>,
-
-    #[template_child]
-    pub progress_bar: TemplateChild<gtk::ProgressBar>,
-
-    #[template_child]
-    pub current_file_label: TemplateChild<gtk::Label>,
-
-    /// Album koji se uređuje (numere, snapshot tagova, omot, dirty).
-    pub session: crate::album_session::AlbumSession,
-
-    pub conversion_engine: RefCell<Option<ConversionEngine>>,
-
-    #[template_child]
-    pub toast_overlay: TemplateChild<adw::ToastOverlay>,
-    #[template_child]
-    pub album_header_box: TemplateChild<gtk::Box>,
+    // Zaglavlje albuma
     #[template_child]
     pub album_info_box: TemplateChild<gtk::Box>,
     #[template_child]
-    pub album_artist_label: TemplateChild<gtk::Label>,
-    #[template_child]
     pub album_title_label: TemplateChild<gtk::Label>,
+    #[template_child]
+    pub album_artist_label: TemplateChild<gtk::Label>,
     #[template_child]
     pub album_meta_label: TemplateChild<gtk::Label>,
     #[template_child]
@@ -172,7 +109,29 @@ pub struct FlacsmithWindow {
     #[template_child]
     pub cover_picture: TemplateChild<gtk::Image>,
 
+    /// Numere albuma (redovi: `window::track_list`).
+    #[template_child]
+    pub track_list: TemplateChild<gtk::ListBox>,
+    pub track_rows: RefCell<Vec<super::track_list::TrackRowUi>>,
+
+    #[template_child]
+    pub save_revealer: TemplateChild<gtk::Revealer>,
+    #[template_child]
+    pub progress_box: TemplateChild<gtk::Box>,
+    #[template_child]
+    pub progress_bar: TemplateChild<gtk::ProgressBar>,
+    #[template_child]
+    pub current_file_label: TemplateChild<gtk::Label>,
+
+    /// Album koji se uređuje (numere, snapshot tagova, omot, dirty).
+    pub session: crate::album_session::AlbumSession,
+
+    pub conversion_engine: RefCell<Option<ConversionEngine>>,
+    /// Profil poslednje konverzije (početni izbor u Convert dijalogu).
+    pub selected_profile: RefCell<ConversionProfile>,
+
     /// Slide-in panel koji sadrži Tag Edit, File Edit i Lookup stranicu.
+    /// PRIVREMENO — postaju dijalozi (korak 4 redizajna).
     pub editor: RefCell<Option<EditorPanel>>,
     pub file_editor: RefCell<Option<FileEditPanel>>,
     pub lookup_panel: RefCell<Option<LookupPanel>>,
@@ -190,49 +149,20 @@ pub struct FlacsmithWindow {
     pub editor_track_rows: RefCell<Vec<TrackRow>>,
     /// `true` kad su numere u editoru grupisane po diskovima (multi-disc album).
     pub editor_grouped: std::cell::Cell<bool>,
-    /// `true` kad je aktivan Tags tab → glavna lista prikazuje tagove umesto imena fajlova.
-    pub tag_view_mode: std::cell::Cell<bool>,
     /// Poruka koju treba prikazati kao toast NAKON reload-a (rename/reset potvrda).
     pub pending_toast: RefCell<Option<String>>,
 
-    /// `Original/` folder(i) nastali poslednjom in-place konverzijom — meta dugmeta za brisanje.
+    /// `Original/` folder(i) nastali poslednjom in-place konverzijom (Delete Originals).
     pub pending_original_dirs: RefCell<Vec<std::path::PathBuf>>,
     /// Putanje nekonvertovanih (nečekiranih) fajlova koji su ostali u root-u — za opcioni reload.
     pub pending_unconverted: RefCell<Vec<std::path::PathBuf>>,
     /// FileMonitor-i na roditeljskim folderima učitanih fajlova — uklanjaju redove
     /// kad fajl nestane sa diska (i vraćaju na empty ekran kad svi nestanu).
     pub dir_monitors: RefCell<Vec<gtk::gio::FileMonitor>>,
-
-    // Input Info rows
-    #[template_child]
-    pub input_tracks_row: TemplateChild<adw::ActionRow>,
-    #[template_child]
-    pub input_duration_row: TemplateChild<adw::ActionRow>,
-    #[template_child]
-    pub input_size_row: TemplateChild<adw::ActionRow>,
-    #[template_child]
-    pub input_codec_row: TemplateChild<adw::ActionRow>,
-
-    // Output Info rows
-    #[template_child]
-    pub output_tracks_row: TemplateChild<adw::ActionRow>,
-    #[template_child]
-    pub output_size_row: TemplateChild<adw::ActionRow>,
-    #[template_child]
-    pub output_ratio_row: TemplateChild<adw::ActionRow>,
-    #[template_child]
-    pub output_codec_row: TemplateChild<adw::ActionRow>,
-
-    // Profile list boxes
-    #[template_child]
-    pub profile_cd_list: TemplateChild<gtk::ListBox>,
-    #[template_child]
-    pub profile_mp3_list: TemplateChild<gtk::ListBox>,
-    #[template_child]
-    pub profile_opus_list: TemplateChild<gtk::ListBox>,
-
-    // Selected profile
-    pub selected_profile: RefCell<ConversionProfile>,
+    /// Save u toku (upis u pozadini).
+    pub saving: std::cell::Cell<bool>,
+    /// Zatvori bez pitanja (korisnik je već odgovorio na "Save Changes?").
+    pub force_close: std::cell::Cell<bool>,
 }
 
 #[glib::object_subclass]
@@ -265,6 +195,11 @@ impl ObjectImpl for FlacsmithWindow {
 
         // Sačuvaj dimenzije pri zatvaranju (load→modify→save da ne pregazimo ostalo).
         obj.connect_close_request(|win| {
+            // Nesačuvane izmene → pitaj (Save / Discard / Cancel).
+            if win.imp().session.is_dirty() && !win.imp().force_close.get() {
+                win.ask_save_before_close();
+                return glib::Propagation::Stop;
+            }
             let mut settings = AppSettings::load();
             settings.window_maximized = win.is_maximized();
             // Poslednji folder u Files tabu — sledeće pokretanje kreće odatle.
@@ -292,72 +227,3 @@ impl WidgetImpl for FlacsmithWindow {}
 impl WindowImpl for FlacsmithWindow {}
 impl ApplicationWindowImpl for FlacsmithWindow {}
 impl AdwApplicationWindowImpl for FlacsmithWindow {}
-
-impl Default for FlacsmithWindow {
-    fn default() -> Self {
-        Self {
-            content_stack: TemplateChild::default(),
-            drop_area: TemplateChild::default(),
-            choose_files_button: TemplateChild::default(),
-            choose_folder_button: TemplateChild::default(),
-            file_list: TemplateChild::default(),
-            remove_files_button: TemplateChild::default(),
-            delete_originals_button: TemplateChild::default(),
-            convert_button: TemplateChild::default(),
-            write_tags_button: TemplateChild::default(),
-            write_tags_button_bottom: TemplateChild::default(),
-            sidebar_view_stack: TemplateChild::default(),
-            content_page: TemplateChild::default(),
-            progress_box: TemplateChild::default(),
-            progress_bar: TemplateChild::default(),
-            current_file_label: TemplateChild::default(),
-            session: Default::default(),
-            conversion_engine: RefCell::new(None),
-            toast_overlay: TemplateChild::default(),
-            album_header_box: TemplateChild::default(),
-            album_info_box: TemplateChild::default(),
-            album_artist_label: TemplateChild::default(),
-            album_title_label: TemplateChild::default(),
-            album_meta_label: TemplateChild::default(),
-            cover_button: TemplateChild::default(),
-            cover_picture: TemplateChild::default(),
-            files_tab_box: TemplateChild::default(),
-            files_tab: RefCell::new(None),
-            tag_edit_list: TemplateChild::default(),
-            tag_edit_row: TemplateChild::default(),
-            file_edit_list: TemplateChild::default(),
-            file_edit_row: TemplateChild::default(),
-            tags_from_files_list: TemplateChild::default(),
-            tags_from_files_row: TemplateChild::default(),
-            online_lookup_list: TemplateChild::default(),
-            online_lookup_row: TemplateChild::default(),
-            editor: RefCell::new(None),
-            file_editor: RefCell::new(None),
-            lookup_panel: RefCell::new(None),
-            online_panel: RefCell::new(None),
-            mb_results: RefCell::new(Vec::new()),
-            mb_detail: RefCell::new(None),
-            mb_detail_cache: RefCell::new(std::collections::HashMap::new()),
-            panel_stack: RefCell::new(None),
-            editor_track_rows: RefCell::new(Vec::new()),
-            editor_grouped: std::cell::Cell::new(false),
-            tag_view_mode: std::cell::Cell::new(false),
-            pending_toast: RefCell::new(None),
-            pending_original_dirs: RefCell::new(Vec::new()),
-            pending_unconverted: RefCell::new(Vec::new()),
-            dir_monitors: RefCell::new(Vec::new()),
-            input_tracks_row: TemplateChild::default(),
-            input_duration_row: TemplateChild::default(),
-            input_size_row: TemplateChild::default(),
-            input_codec_row: TemplateChild::default(),
-            output_tracks_row: TemplateChild::default(),
-            output_size_row: TemplateChild::default(),
-            output_ratio_row: TemplateChild::default(),
-            output_codec_row: TemplateChild::default(),
-            profile_cd_list: TemplateChild::default(),
-            profile_mp3_list: TemplateChild::default(),
-            profile_opus_list: TemplateChild::default(),
-            selected_profile: RefCell::new(ConversionProfile::CdQualityFlac),
-        }
-    }
-}
