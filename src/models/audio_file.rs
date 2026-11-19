@@ -488,6 +488,20 @@ pub fn track_artist_follows_album(
         .any(|aa| aa.trim() == ta || (!ta_fold.is_empty() && fold_artist_name(aa) == ta_fold))
 }
 
+/// Izvođač numere za UPIS. Za ne-VA albume prazno ARTIST polje nasleđuje
+/// Album Artist — mnogi playeri prikazuju per-track ARTIST, ne ALBUMARTIST,
+/// pa bi inače stajalo "Unknown Artist". Za VA (kompilacije) ostaje per-track.
+pub fn effective_track_artist(f: &AudioFile) -> Option<String> {
+    if f.compilation {
+        f.artist.clone()
+    } else {
+        match &f.artist {
+            Some(a) if !a.trim().is_empty() => Some(a.clone()),
+            _ => f.album_artist.clone(),
+        }
+    }
+}
+
 /// Folder albuma kome fajl pripada: roditeljski folder, a za podfolder diska
 /// (`CD1`, `Disc 2`, `disk_3`) ili CUE podfolder (`cue`) — folder iznad.
 /// Služi da se odluči da li novo dodavanje pripada albumu koji je već u listi.

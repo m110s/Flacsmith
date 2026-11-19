@@ -1,5 +1,5 @@
 use crate::conversion::ConversionEngine;
-use crate::models::{AudioFile, ConversionProfile};
+use crate::models::ConversionProfile;
 use crate::settings::AppSettings;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -150,7 +150,8 @@ pub struct FlacsmithWindow {
     #[template_child]
     pub current_file_label: TemplateChild<gtk::Label>,
 
-    pub audio_files: RefCell<Vec<AudioFile>>,
+    /// Album koji se uređuje (numere, snapshot tagova, omot, dirty).
+    pub session: crate::album_session::AlbumSession,
 
     pub conversion_engine: RefCell<Option<ConversionEngine>>,
 
@@ -170,11 +171,6 @@ pub struct FlacsmithWindow {
     pub cover_button: TemplateChild<gtk::Button>,
     #[template_child]
     pub cover_picture: TemplateChild<gtk::Image>,
-
-    /// Staged cover slike (putanja na disku); upisuje se u izlaz/originale tek na akciju.
-    pub cover_path: RefCell<Option<std::path::PathBuf>>,
-    /// Izvorni FLAC čiji embedovan cover koristimo (kad korisnik nije izabrao fajl).
-    pub cover_embedded_src: RefCell<Option<std::path::PathBuf>>,
 
     /// Slide-in panel koji sadrži Tag Edit, File Edit i Lookup stranicu.
     pub editor: RefCell<Option<EditorPanel>>,
@@ -196,12 +192,6 @@ pub struct FlacsmithWindow {
     pub editor_grouped: std::cell::Cell<bool>,
     /// `true` kad je aktivan Tags tab → glavna lista prikazuje tagove umesto imena fajlova.
     pub tag_view_mode: std::cell::Cell<bool>,
-    /// Snapshot originalnih tagova (po id-u) za "Reset Tags".
-    pub original_files: RefCell<std::collections::HashMap<u64, AudioFile>>,
-    /// Snapshot originalnih putanja fajlova (poravnato po redosledu) za "Reset Names".
-    pub original_names: RefCell<Vec<std::path::PathBuf>>,
-    /// Kad je `true`, `finish_add_files` ne pregazi snapshot imena (reload posle rename).
-    pub preserve_names: std::cell::Cell<bool>,
     /// Poruka koju treba prikazati kao toast NAKON reload-a (rename/reset potvrda).
     pub pending_toast: RefCell<Option<String>>,
 
@@ -321,7 +311,7 @@ impl Default for FlacsmithWindow {
             progress_box: TemplateChild::default(),
             progress_bar: TemplateChild::default(),
             current_file_label: TemplateChild::default(),
-            audio_files: RefCell::new(Vec::new()),
+            session: Default::default(),
             conversion_engine: RefCell::new(None),
             toast_overlay: TemplateChild::default(),
             album_header_box: TemplateChild::default(),
@@ -331,8 +321,6 @@ impl Default for FlacsmithWindow {
             album_meta_label: TemplateChild::default(),
             cover_button: TemplateChild::default(),
             cover_picture: TemplateChild::default(),
-            cover_path: RefCell::new(None),
-            cover_embedded_src: RefCell::new(None),
             files_tab_box: TemplateChild::default(),
             files_tab: RefCell::new(None),
             tag_edit_list: TemplateChild::default(),
@@ -354,9 +342,6 @@ impl Default for FlacsmithWindow {
             editor_track_rows: RefCell::new(Vec::new()),
             editor_grouped: std::cell::Cell::new(false),
             tag_view_mode: std::cell::Cell::new(false),
-            original_files: RefCell::new(std::collections::HashMap::new()),
-            original_names: RefCell::new(Vec::new()),
-            preserve_names: std::cell::Cell::new(false),
             pending_toast: RefCell::new(None),
             pending_original_dirs: RefCell::new(Vec::new()),
             pending_unconverted: RefCell::new(Vec::new()),

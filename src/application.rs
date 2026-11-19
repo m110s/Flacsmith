@@ -131,17 +131,11 @@ impl FlacsmithApplication {
         // Save settings when dialog is closed
         let prefs_clone = preferences.clone();
         preferences.dialog.connect_closed(move |_| {
-            println!("Dialog closed, saving settings...");
-
             // Get updated settings
             let updated_settings = prefs_clone.to_settings();
 
-            println!("Settings to save: {:?}", updated_settings);
-
-            // Save to file
-            match updated_settings.save() {
-                Ok(_) => println!("Settings saved successfully"),
-                Err(e) => eprintln!("Failed to save settings: {}", e),
+            if let Err(e) = updated_settings.save() {
+                eprintln!("Failed to save settings: {}", e);
             }
         });
 

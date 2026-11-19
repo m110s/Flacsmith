@@ -102,19 +102,10 @@ impl ConversionEngine {
                 .collect()
         };
 
-        let total = task_list.len();
-
         // Process in parallel with rayon
         task_list
             .par_iter()
             .for_each(|(idx, audio_file, output_path)| {
-                println!(
-                    "Converting [{}/{}]: {}",
-                    idx + 1,
-                    total,
-                    audio_file.output_stem()
-                );
-
                 // Create output directory
                 if let Some(parent) = output_path.parent() {
                     let _ = std::fs::create_dir_all(parent);
@@ -141,8 +132,6 @@ impl ConversionEngine {
                     }
                 }
             });
-
-        println!("All conversions complete!");
     }
 
     pub fn get_progress(&self) -> (usize, usize) {

@@ -194,13 +194,11 @@ impl AppSettings {
         if config_file.exists() {
             if let Ok(contents) = fs::read_to_string(&config_file) {
                 if let Ok(settings) = serde_json::from_str(&contents) {
-                    println!("Loaded settings from: {:?}", config_file);
                     return settings;
                 }
             }
         }
 
-        println!("Using default settings");
         Self::default()
     }
 
@@ -213,8 +211,6 @@ impl AppSettings {
 
         let mut file = fs::File::create(&config_file)?;
         file.write_all(json.as_bytes())?;
-
-        println!("Saved settings to: {:?}", config_file);
         Ok(())
     }
 }

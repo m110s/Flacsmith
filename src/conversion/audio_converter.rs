@@ -23,7 +23,6 @@ impl AudioConverter {
 
         let input = &audio_file.path;
         let cue = audio_file.cue_track.as_ref();
-        let start = std::time::Instant::now();
 
         // Cover art embedovanje zavisi od formata:
         //  - FLAC/MP3: cover kao drugi ulazni stream + attached_pic
@@ -233,12 +232,6 @@ impl AudioConverter {
         cmd.stdout(Stdio::null());
         cmd.stderr(Stdio::null());
 
-        println!(
-            "[FFMPEG START] {:?} -> {:?}",
-            input.file_name().unwrap(),
-            profile.description()
-        );
-
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("Failed to spawn ffmpeg: {}", e))?;
@@ -246,13 +239,6 @@ impl AudioConverter {
         let status = child
             .wait()
             .map_err(|e| format!("Failed to wait for ffmpeg: {}", e))?;
-
-        let duration = start.elapsed();
-        println!(
-            "[FFMPEG END] {:?} - took {:?}",
-            input.file_name().unwrap(),
-            duration
-        );
 
         if !status.success() {
             return Err("ffmpeg failed".to_string());

@@ -1,3 +1,4 @@
+mod album_session;
 mod application;
 mod config;
 mod conversion;
@@ -7,6 +8,7 @@ mod musicbrainz;
 mod preferences;
 mod settings;
 mod sidebar;
+mod tag_writer;
 mod utils;
 mod window;
 
