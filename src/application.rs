@@ -130,12 +130,19 @@ impl FlacsmithApplication {
 
         // Save settings when dialog is closed
         let prefs_clone = preferences.clone();
+        let window_weak = window.downgrade();
         preferences.dialog.connect_closed(move |_| {
             // Get updated settings
             let updated_settings = prefs_clone.to_settings();
 
             if let Err(e) = updated_settings.save() {
                 eprintln!("Failed to save settings: {}", e);
+            }
+            if let Some(win) = window_weak
+                .upgrade()
+                .and_downcast::<crate::window::FlacsmithWindow>()
+            {
+                win.settings_changed();
             }
         });
 

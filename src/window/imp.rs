@@ -115,7 +115,11 @@ pub struct FlacsmithWindow {
     pub track_rows: RefCell<Vec<super::track_list::TrackRowUi>>,
 
     #[template_child]
+    pub lock_banner: TemplateChild<adw::Banner>,
+    #[template_child]
     pub save_revealer: TemplateChild<gtk::Revealer>,
+    #[template_child]
+    pub save_label: TemplateChild<gtk::Label>,
     #[template_child]
     pub progress_box: TemplateChild<gtk::Box>,
     #[template_child]

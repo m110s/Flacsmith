@@ -108,7 +108,8 @@ impl FlacsmithWindow {
         tracks_group.set_header_suffix(Some(&toggle_all));
 
         // Podrazumevano: numere koje traže konverziju; ako ih nema — sve.
-        let any_needs = files.iter().any(|f| f.conversion_reason().is_some());
+        let reason = |f: &AudioFile| imp.session.conversion_reason(f);
+        let any_needs = files.iter().any(|f| reason(f).is_some());
         let checks: Rc<RefCell<Vec<(gtk::CheckButton, AudioFile)>>> = Rc::default();
         for f in &files {
             let row = adw::ActionRow::new();
@@ -125,13 +126,13 @@ impl FlacsmithWindow {
                 None => title,
             }));
             let mut sub = format!("{} {}", f.codec, f.quality_string());
-            if let Some(reason) = f.conversion_reason() {
-                sub.push_str(&format!(" · {reason}"));
+            if reason(f).is_some() {
+                sub.push_str(" · needs conversion");
             }
             row.set_subtitle(&glib::markup_escape_text(&sub));
             let check = gtk::CheckButton::new();
             check.set_valign(gtk::Align::Center);
-            check.set_active(!any_needs || f.conversion_reason().is_some());
+            check.set_active(!any_needs || reason(f).is_some());
             row.add_prefix(&check);
             row.set_activatable_widget(Some(&check));
             tracks_group.add(&row);

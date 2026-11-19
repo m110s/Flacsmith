@@ -27,6 +27,9 @@ impl FlacsmithWindow {
 
     fn setup_callbacks(&self) {
         self.setup_actions();
+        self.imp()
+            .session
+            .set_require_hires(AppSettings::load().require_hires_conversion);
         self.setup_session();
         self.setup_track_list();
         self.setup_drag_and_drop();
@@ -81,27 +84,34 @@ impl FlacsmithWindow {
         let has = !imp.session.is_empty();
         let dirty = imp.session.is_dirty();
         let cue = imp.session.is_cue();
+        // Tagovanje zaključano dok se ne konvertuje (banner objašnjava zašto).
+        let locked = imp.session.needs_conversion();
 
         self.set_action_enabled("open-folder", !busy);
         self.set_action_enabled("open-files", !busy);
         self.set_action_enabled("convert", has && !busy);
-        self.set_action_enabled("save", dirty && !busy);
+        self.set_action_enabled("save", dirty && !busy && !locked);
         self.set_action_enabled("revert", dirty && !busy);
-        self.set_action_enabled("edit-album", has && !busy);
-        // CUE numere su virtuelne (jedan fizički fajl) — rename i alati po imenu
-        // fajla ne mogu da rade; MusicBrainz posle split-a (konverzije).
-        self.set_action_enabled("musicbrainz", has && !cue && !busy);
+        self.set_action_enabled("edit-album", has && !busy && !locked);
+        self.set_action_enabled("musicbrainz", has && !busy && !locked);
+        self.set_action_enabled("tags-from-filenames", has && !busy && !locked);
+        // CUE numere su virtuelne (jedan fizički fajl) — nema šta da se preimenuje.
         self.set_action_enabled("rename", has && !cue && !busy);
-        self.set_action_enabled("tags-from-filenames", has && !cue && !busy);
         self.set_action_enabled("close-album", has && !busy);
 
         // Glavna akcija prati stanje albuma: format koji treba konvertovati →
         // Convert… je istaknut; inače je glavna akcija Save (donja traka).
-        if has && imp.session.needs_conversion() {
+        if has && locked {
             imp.convert_button.add_css_class("suggested-action");
         } else {
             imp.convert_button.remove_css_class("suggested-action");
         }
+        // Zaključan album: izmene (npr. omot) se primenjuju konverzijom, ne Save-om.
+        imp.save_label.set_label(if locked {
+            "Unsaved Changes — applied when converting"
+        } else {
+            "Unsaved Changes"
+        });
     }
 
     /// Zatvara album (lista prazna); nesačuvane izmene → pitanje.
@@ -281,6 +291,13 @@ impl FlacsmithWindow {
             return;
         }
         self.add_files(audio_files, replace);
+    }
+
+    /// Preferences su sačuvane — primeni ono što utiče na otvoren album.
+    pub fn settings_changed(&self) {
+        self.imp()
+            .session
+            .set_require_hires(AppSettings::load().require_hires_conversion);
     }
 
     pub fn open_paths(&self, paths: Vec<PathBuf>) {
@@ -471,6 +488,13 @@ impl FlacsmithWindow {
             }
         }
         self.update_album_header();
+        match imp.session.lock_message() {
+            Some(msg) if !empty => {
+                imp.lock_banner.set_title(&msg);
+                imp.lock_banner.set_revealed(true);
+            }
+            _ => imp.lock_banner.set_revealed(false),
+        }
         self.on_dirty_changed();
         // Prati foldere učitanih fajlova — obrisan fajl nestaje iz liste.
         self.setup_file_monitors();

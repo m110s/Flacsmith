@@ -140,6 +140,9 @@ pub struct AppSettings {
     /// Poslednji folder u Files tabu (čuva se pri zatvaranju prozora).
     #[serde(default)]
     pub browser_path: Option<String>,
+    /// Hi-Res FLAC (> 16 bit / 44.1 kHz) se taguje tek posle konverzije u CD kvalitet.
+    #[serde(default = "default_true")]
+    pub require_hires_conversion: bool,
 }
 
 impl Default for AppSettings {
@@ -157,6 +160,7 @@ impl Default for AppSettings {
             mb_set_track_titles: true,
             keep_unconverted_in_list: false,
             browser_path: None,
+            require_hires_conversion: true,
         }
     }
 }

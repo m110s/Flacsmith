@@ -24,6 +24,8 @@ pub struct AlbumSession {
     /// Omot kakav je u fajlovima / predlog iz foldera — Revert vraća na njega.
     pub saved_cover: RefCell<CoverSource>,
     pub dirty: Cell<bool>,
+    /// Preferences: Hi-Res FLAC se taguje tek posle konverzije.
+    pub require_hires: Cell<bool>,
 }
 
 #[glib::object_subclass]

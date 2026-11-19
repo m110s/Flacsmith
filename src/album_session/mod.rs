@@ -94,9 +94,46 @@ impl AlbumSession {
         self.imp().dirty.get()
     }
 
-    /// Numere koje treba konvertovati pre tagovanja (CUE, WAV/AIFF, APE/WavPack, Hi-Res).
+    /// Zašto numeru treba konvertovati pre tagovanja (vidi `AudioFile::conversion_reason`).
+    pub fn conversion_reason(&self, f: &AudioFile) -> Option<&'static str> {
+        f.conversion_reason(self.imp().require_hires.get())
+    }
+
+    /// Tagovanje je zaključano dok se ne konvertuje (bar jedna numera nije u ciljnom
+    /// formatu: CUE, WAV/AIFF, APE/WavPack, Hi-Res FLAC).
     pub fn needs_conversion(&self) -> bool {
-        self.imp().files.borrow().iter().any(|f| f.conversion_reason().is_some())
+        self.imp().files.borrow().iter().any(|f| self.conversion_reason(f).is_some())
+    }
+
+    /// Tekst za banner zaključanog albuma (`None` = tagovanje je dozvoljeno).
+    pub fn lock_message(&self) -> Option<String> {
+        let files = self.imp().files.borrow();
+        let reasons: Vec<&str> = files.iter().filter_map(|f| self.conversion_reason(f)).collect();
+        let first = *reasons.first()?;
+        if first == "CUE image" {
+            return Some(
+                "This album is a CUE image — convert it to split the tracks and enable tagging"
+                    .into(),
+            );
+        }
+        let (n, total) = (reasons.len(), files.len());
+        Some(if reasons.iter().all(|r| *r == first) {
+            match (n, total) {
+                (1, 1) => format!("The track is {first} — convert it to enable tagging"),
+                (n, t) if n == t => format!("All {n} tracks are {first} — convert them to enable tagging"),
+                (1, t) => format!("1 of {t} tracks is {first} — convert it to enable tagging"),
+                (n, t) => format!("{n} of {t} tracks are {first} — convert them to enable tagging"),
+            }
+        } else {
+            format!("{n} tracks need conversion before tagging")
+        })
+    }
+
+    /// Preferences "Require conversion for Hi-Res FLAC" — menja zaključavanje.
+    pub fn set_require_hires(&self, on: bool) {
+        if self.imp().require_hires.replace(on) != on {
+            self.emit_by_name::<()>("files-changed", &[]);
+        }
     }
 
     /// Naslov albuma i izvođač za prikaz (iz prve numere).
@@ -462,6 +499,23 @@ mod tests {
             has_embedded_cover: false,
             cue_track: None,
         }
+    }
+
+    #[test]
+    fn lock_message_by_format() {
+        let s = AlbumSession::new();
+        s.set_require_hires(true);
+        let mut a = track("l", 1, "A");
+        a.bit_depth = 24;
+        let b = track("l", 2, "B");
+        s.add(vec![a, b]);
+        assert_eq!(
+            s.lock_message().as_deref(),
+            Some("1 of 2 tracks is Hi-Res FLAC — convert it to enable tagging")
+        );
+        s.set_require_hires(false);
+        assert!(!s.needs_conversion());
+        assert_eq!(s.lock_message(), None);
     }
 
     #[test]

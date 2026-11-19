@@ -77,7 +77,7 @@ impl FlacsmithWindow {
             // Izmena spolja (Revert, Edit Album, MusicBrainz…) zatvara otvoreno polje —
             // inače bi Enter vratio zastareli tekst.
             ui.stack.set_visible_child_name("view");
-            fill_track_row(ui, f);
+            fill_track_row(ui, f, imp.session.conversion_reason(f));
             let disc = f.disc_number.unwrap_or(1);
             if multi_disc && last_disc != Some(disc) {
                 let header = gtk::Label::new(Some(&format!("Disc {disc}")));
@@ -210,6 +210,10 @@ impl FlacsmithWindow {
 
     pub(super) fn start_title_edit(&self, id: u64) {
         let Some(ui) = self.track_row(id) else { return };
+        if self.imp().session.needs_conversion() {
+            // Zaključano (banner objašnjava) — ne otvaraj polje.
+            return;
+        }
         let current = self
             .imp()
             .session
@@ -279,8 +283,8 @@ fn track_title(f: &AudioFile) -> Option<String> {
 }
 
 /// Popunjava red iz numere: broj, naslov (ili ime fajla kurzivom), podnaslov
-/// (izvođač kod kompilacije · ime fajla), trajanje.
-fn fill_track_row(ui: &TrackRowUi, f: &AudioFile) {
+/// (izvođač kod kompilacije · ime fajla · "WAV · needs conversion"), trajanje.
+fn fill_track_row(ui: &TrackRowUi, f: &AudioFile, conversion: Option<&str>) {
     let num = f.cue_track.as_ref().map(|t| t.number).or(f.track_number);
     ui.num.set_label(&num.map(|n| format!("{n:02}")).unwrap_or_default());
 
@@ -300,6 +304,9 @@ fn fill_track_row(ui: &TrackRowUi, f: &AudioFile) {
     }
     if f.cue_track.is_none() && title.is_some() {
         sub.push(f.filename.clone());
+    }
+    if let Some(format) = conversion {
+        sub.push(format!("{format} · needs conversion"));
     }
     ui.subtitle.set_label(&sub.join(" · "));
     ui.subtitle.set_visible(!sub.is_empty());

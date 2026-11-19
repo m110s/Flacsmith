@@ -450,15 +450,22 @@ impl AudioFile {
         }
     }
 
-    /// Zašto ovu numeru treba konvertovati pre tagovanja (`None` = ciljni format).
-    /// CUE image, WAV/AIFF (nestandardni tagovi), APE/WavPack, Hi-Res FLAC.
-    pub fn conversion_reason(&self) -> Option<&'static str> {
+    /// Zašto ovu numeru treba konvertovati pre tagovanja (`None` = ciljni format):
+    /// CUE image (posle split-a svaka numera ima svoj fajl), WAV/AIFF (nestandardni
+    /// tagovi), APE/WavPack, i Hi-Res FLAC kad je `require_hires` (Preferences).
+    /// Vraća kratku oznaku formata za prikaz ("WAV", "Hi-Res FLAC"…).
+    pub fn conversion_reason(&self, require_hires: bool) -> Option<&'static str> {
         if self.cue_track.is_some() {
             return Some("CUE image");
         }
         match self.codec.as_str() {
-            "WAV" | "AIFF" | "APE" | "WavPack" => Some("lossless source"),
-            "FLAC" if self.bit_depth > 16 || self.sample_rate > 44100 => Some("Hi-Res"),
+            "WAV" => Some("WAV"),
+            "AIFF" => Some("AIFF"),
+            "APE" => Some("APE"),
+            "WavPack" => Some("WavPack"),
+            "FLAC" if require_hires && (self.bit_depth > 16 || self.sample_rate > 44100) => {
+                Some("Hi-Res FLAC")
+            }
             _ => None,
         }
     }

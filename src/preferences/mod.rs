@@ -9,6 +9,7 @@ pub struct PreferencesWindow {
     pub dialog: adw::PreferencesDialog,
     delete_originals_switch: adw::SwitchRow,
     keep_unconverted_switch: adw::SwitchRow,
+    require_hires_switch: adw::SwitchRow,
     thread_count_spin: adw::SpinRow,
     color_scheme: Rc<Cell<ColorScheme>>,
     /// Po jedan prekidač za svaku kategoriju tagova koja se može sačuvati (id, switch).
@@ -70,7 +71,7 @@ impl PreferencesWindow {
         delete_originals_switch.set_title("Delete originals after conversion");
         delete_originals_switch.set_subtitle(
             "Automatically remove the Original folder after a successful conversion \
-             (otherwise use the trash button in the sidebar)",
+             (otherwise you're offered to delete it when the conversion finishes)",
         );
         delete_originals_switch.set_active(settings.delete_originals);
         processing_group.add(&delete_originals_switch);
@@ -83,6 +84,18 @@ impl PreferencesWindow {
         processing_group.add(&keep_unconverted_switch);
 
         page.add(&processing_group);
+
+        // Tagovanje
+        let tagging_group = adw::PreferencesGroup::new();
+        tagging_group.set_title("Tagging");
+        let require_hires_switch = adw::SwitchRow::new();
+        require_hires_switch.set_title("Require Conversion for Hi-Res FLAC");
+        require_hires_switch.set_subtitle(
+            "Tag Hi-Res FLAC albums only after converting them to CD quality",
+        );
+        require_hires_switch.set_active(settings.require_hires_conversion);
+        tagging_group.add(&require_hires_switch);
+        page.add(&tagging_group);
 
         // Performance Settings Group
         let performance_group = adw::PreferencesGroup::new();
@@ -133,6 +146,7 @@ impl PreferencesWindow {
             dialog,
             delete_originals_switch,
             keep_unconverted_switch,
+            require_hires_switch,
             thread_count_spin,
             color_scheme,
             preserve_switches,
@@ -149,6 +163,7 @@ impl PreferencesWindow {
         let mut settings = AppSettings::load();
         settings.delete_originals = self.delete_originals_switch.is_active();
         settings.keep_unconverted_in_list = self.keep_unconverted_switch.is_active();
+        settings.require_hires_conversion = self.require_hires_switch.is_active();
         settings.thread_count = self.thread_count_spin.value() as u32;
         settings.color_scheme = self.color_scheme.get();
         settings.preserve_tag_categories = self
