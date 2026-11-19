@@ -182,20 +182,19 @@ impl FlacsmithWindow {
         dialog.present(Some(self));
     }
 
+    /// Početni folder za izbor fajlova: folder otvoren u sidebaru.
+    fn chooser_initial_folder(&self) -> Option<gio::File> {
+        self.imp()
+            .files_tab
+            .borrow()
+            .as_ref()
+            .map(|t| gio::File::for_path(t.browser.current_path()))
+    }
+
     fn open_files_chooser(&self) {
-        let file_chooser = gtk::FileChooserNative::new(
-            Some("Choose Audio Files"),
-            Some(self),
-            gtk::FileChooserAction::Open,
-            Some("Select"),
-            Some("Cancel"),
-        );
-
-        file_chooser.set_select_multiple(true);
-
         // Audio / CUE filter — sve podržane ekstenzije (case-insensitive pattern).
         let audio_filter = gtk::FileFilter::new();
-        audio_filter.set_name(Some("Audio Files / CUE Sheets"));
+        audio_filter.set_name(Some("Audio Files and CUE Sheets"));
         audio_filter.add_mime_type("audio/*");
         for ext in crate::models::audio_file::AUDIO_EXTENSIONS {
             audio_filter.add_pattern(&format!("*.{}", ext));
@@ -203,45 +202,53 @@ impl FlacsmithWindow {
         }
         audio_filter.add_pattern("*.cue");
         audio_filter.add_pattern("*.CUE");
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&audio_filter);
 
-        file_chooser.add_filter(&audio_filter);
-        file_chooser.set_filter(&audio_filter);
-
-        file_chooser.connect_response(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |dialog, response| {
-                if response == gtk::ResponseType::Accept {
-                    let files = dialog.files();
-                    window.add_files_from_list(&files);
+        let dialog = gtk::FileDialog::builder()
+            .title("Open Audio Files")
+            .accept_label("Open")
+            .modal(true)
+            .filters(&filters)
+            .default_filter(&audio_filter)
+            .build();
+        dialog.set_initial_folder(self.chooser_initial_folder().as_ref());
+        dialog.open_multiple(
+            Some(self),
+            gio::Cancellable::NONE,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |result| {
+                    // Err = otkazano (ili greška portala) — ništa.
+                    if let Ok(files) = result {
+                        window.add_files_from_list(&files);
+                    }
                 }
-            }
-        ));
-
-        file_chooser.show();
+            ),
+        );
     }
 
     fn open_folder_chooser(&self) {
-        let file_chooser = gtk::FileChooserNative::new(
-            Some("Choose Folder with Audio Files"),
+        let dialog = gtk::FileDialog::builder()
+            .title("Open Album Folder")
+            .accept_label("Open")
+            .modal(true)
+            .build();
+        dialog.set_initial_folder(self.chooser_initial_folder().as_ref());
+        dialog.select_folder(
             Some(self),
-            gtk::FileChooserAction::SelectFolder,
-            Some("Select"),
-            Some("Cancel"),
-        );
-
-        file_chooser.connect_response(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |dialog, response| {
-                if response == gtk::ResponseType::Accept {
-                    let files = dialog.files();
-                    window.add_files_from_list(&files);
+            gio::Cancellable::NONE,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |result| {
+                    if let Some(path) = result.ok().and_then(|f| f.path()) {
+                        window.open_paths(vec![path]);
+                    }
                 }
-            }
-        ));
-
-        file_chooser.show();
+            ),
+        );
     }
 
     /// Jedini ulaz za dodavanje (Files tab, DnD, "Open With", komandna linija).
@@ -1519,45 +1526,43 @@ impl FlacsmithWindow {
     }
 
     fn open_cover_chooser(&self) {
-        let file_chooser = gtk::FileChooserNative::new(
-            Some("Choose Cover Image"),
-            Some(self),
-            gtk::FileChooserAction::Open,
-            Some("Select"),
-            Some("Cancel"),
-        );
-
         let filter = gtk::FileFilter::new();
         filter.set_name(Some("Images"));
         filter.add_mime_type("image/*");
         for p in ["*.jpg", "*.jpeg", "*.png", "*.webp", "*.bmp", "*.gif"] {
             filter.add_pattern(p);
         }
-        file_chooser.add_filter(&filter);
-        file_chooser.set_filter(&filter);
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
 
-        // Otvori u folderu iz koga su učitane pesme.
-        if let Some(first) = self.imp().session.files().first() {
-            if let Some(parent) = first.path.parent() {
-                let _ = file_chooser.set_current_folder(Some(&gio::File::for_path(parent)));
-            }
-        }
-
-        file_chooser.connect_response(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |dialog, response| {
-                if response == gtk::ResponseType::Accept {
-                    if let Some(file) = dialog.file() {
-                        if let Some(path) = file.path() {
-                            window.set_cover(path);
-                        }
+        let dialog = gtk::FileDialog::builder()
+            .title("Choose Cover Image")
+            .accept_label("Choose")
+            .modal(true)
+            .filters(&filters)
+            .default_filter(&filter)
+            .build();
+        // Otvori u folderu albuma.
+        let album_dir = self
+            .imp()
+            .session
+            .files()
+            .first()
+            .and_then(|f| f.path.parent().map(gio::File::for_path));
+        dialog.set_initial_folder(album_dir.as_ref());
+        dialog.open(
+            Some(self),
+            gio::Cancellable::NONE,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |result| {
+                    if let Some(path) = result.ok().and_then(|f| f.path()) {
+                        window.set_cover(path);
                     }
                 }
-            }
-        ));
-
-        file_chooser.show();
+            ),
+        );
     }
 
     /// Postavlja cover sliku (staged u memoriji) i prikazuje thumbnail.
@@ -2540,13 +2545,10 @@ fn is_supported_input(path: &std::path::Path) -> bool {
     }
 }
 
-/// Pravi `GdkTexture` iz bytes-a slike (npr. embedovan cover) preko Pixbuf-a.
+/// Pravi `GdkTexture` iz bytes-a slike (npr. embedovan omot). GTK sam čita PNG / JPEG
+/// / TIFF, a ostale formate (WebP…) preko gdk-pixbuf loader-a.
 fn texture_from_bytes(data: Vec<u8>) -> Option<gtk::gdk::Texture> {
-    let bytes = glib::Bytes::from_owned(data);
-    let stream = gio::MemoryInputStream::from_bytes(&bytes);
-    let pixbuf =
-        gtk::gdk_pixbuf::Pixbuf::from_stream(&stream, gio::Cancellable::NONE).ok()?;
-    Some(gtk::gdk::Texture::for_pixbuf(&pixbuf))
+    gtk::gdk::Texture::from_bytes(&glib::Bytes::from_owned(data)).ok()
 }
 
 /// `true` za slike koje prihvatamo kao cover.
