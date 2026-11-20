@@ -872,38 +872,72 @@ impl FlacsmithWindow {
         let files: Vec<(PathBuf, u64)> = dirs.iter().flat_map(|d| files_in_tree(d)).collect();
         let total: u64 = files.iter().map(|(_, s)| s).sum();
         let n = files.len();
-        let dialog = adw::AlertDialog::new(
-            Some("Delete Original Files?"),
-            Some(&format!(
-                "{n} file{} ({}) kept by the conversion will be permanently deleted. \
-                 The converted tracks are not affected.",
-                if n == 1 { "" } else { "s" },
-                crate::sidebar::file_browser::format_size(total),
-            )),
-        );
-
-        // Spisak fajlova: ime + folder (relativno prema albumu) + veličina.
-        let list = gtk::ListBox::new();
-        list.set_selection_mode(gtk::SelectionMode::None);
-        list.add_css_class("boxed-list");
-        for (path, size) in &files {
-            let row = adw::ActionRow::new();
-            let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-            row.set_title(&glib::markup_escape_text(&name));
-            let folder = dirs
-                .iter()
+        // Folder za prikaz: relativno prema roditelju albuma ("CD1/Original").
+        let folder_of = |path: &std::path::Path| -> String {
+            dirs.iter()
                 .find(|d| path.starts_with(d))
                 .and_then(|d| {
                     let album = d.parent()?;
                     path.parent()?.strip_prefix(album.parent().unwrap_or(album)).ok()
                 })
                 .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_default();
-            row.set_subtitle(&glib::markup_escape_text(&folder));
+                .unwrap_or_default()
+        };
+        // Jedan folder → u tekstu; više (CD1, CD2…) → zaglavlje grupe u listi.
+        let single_folder = files.first().map(|(p, _)| folder_of(p)).filter(|_| dirs.len() == 1);
+        let dialog = adw::AlertDialog::new(
+            Some("Delete Original Files?"),
+            Some(&format!(
+                "{n} file{} ({}) kept by the conversion{} will be permanently deleted. \
+                 The converted tracks are not affected.",
+                if n == 1 { "" } else { "s" },
+                crate::sidebar::file_browser::format_size(total),
+                single_folder.as_deref().map(|f| format!(" in “{f}”")).unwrap_or_default(),
+            )),
+        );
+
+
+        // Spisak fajlova: kompaktni redovi (ime + veličina) — staje ~10 pesama, a
+        // dijalog ostaje niži od minimalne visine prozora (640).
+        let list = gtk::ListBox::new();
+        list.set_selection_mode(gtk::SelectionMode::None);
+        list.add_css_class("boxed-list");
+        let mut last_folder = String::new();
+        for (path, size) in &files {
+            let folder = folder_of(path);
+            if single_folder.is_none() && folder != last_folder {
+                let header = gtk::Label::new(Some(&folder));
+                header.set_xalign(0.0);
+                header.add_css_class("caption-heading");
+                header.add_css_class("dim-label");
+                header.set_margin_top(10);
+                header.set_margin_bottom(4);
+                header.set_margin_start(12);
+                let row = gtk::ListBoxRow::new();
+                row.set_activatable(false);
+                row.set_child(Some(&header));
+                list.append(&row);
+                last_folder = folder;
+            }
+            let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            line.set_margin_top(9);
+            line.set_margin_bottom(9);
+            line.set_margin_start(12);
+            line.set_margin_end(12);
+            let name_label = gtk::Label::new(Some(&name));
+            name_label.set_xalign(0.0);
+            name_label.set_hexpand(true);
+            name_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            name_label.set_tooltip_text(Some(&name));
             let size_label = gtk::Label::new(Some(&crate::sidebar::file_browser::format_size(*size)));
             size_label.add_css_class("dim-label");
             size_label.add_css_class("numeric");
-            row.add_suffix(&size_label);
+            line.append(&name_label);
+            line.append(&size_label);
+            let row = gtk::ListBoxRow::new();
+            row.set_activatable(false);
+            row.set_child(Some(&line));
             list.append(&row);
         }
         if files.is_empty() {
@@ -914,7 +948,9 @@ impl FlacsmithWindow {
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
         scroll.set_propagate_natural_height(true);
-        scroll.set_max_content_height(280);
+        scroll.set_max_content_height(380);
+        // Širi dijalog (AlertDialog je inače ~370 px): imena fajlova staju u red.
+        scroll.set_size_request(520, -1);
         scroll.set_child(Some(&list));
         dialog.set_extra_child(Some(&scroll));
 
