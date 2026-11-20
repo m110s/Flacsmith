@@ -2,6 +2,7 @@ mod album_session;
 mod application;
 mod config;
 mod conversion;
+mod mb_apply;
 mod models;
 mod musicbrainz;
 mod preferences;

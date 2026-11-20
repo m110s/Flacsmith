@@ -41,6 +41,40 @@ impl FlacsmithWindow {
     pub(super) fn setup_track_list(&self) {
         // Jedan klik ne radi ništa (nema selekcije); dvoklik / Enter = izmena naslova.
         self.imp().track_list.set_activate_on_single_click(false);
+
+        // Zaglavlje "Disc N" ispred prve numere svakog diska (album sa više diskova).
+        // GTK4 prikazuje zaglavlje samo ako ga postavi header funkcija liste — direktan
+        // `row.set_header` van nje ostaje bez roditelja i ne vidi se.
+        self.imp().track_list.set_header_func(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |row, before| {
+                let files = window.imp().session.files();
+                let disc_at = |r: &gtk::ListBoxRow| {
+                    files.get(r.index().max(0) as usize).map(|f| f.disc_number.unwrap_or(1))
+                };
+                let multi_disc = {
+                    let mut discs = files.iter().map(|f| f.disc_number.unwrap_or(1));
+                    let first = discs.next();
+                    discs.any(|d| Some(d) != first)
+                };
+                let disc = disc_at(row);
+                let starts_disc = match before {
+                    None => true,
+                    Some(b) => disc_at(b) != disc,
+                };
+                match disc {
+                    Some(d) if multi_disc && starts_disc => {
+                        let header = gtk::Label::new(Some(&format!("Disc {d}")));
+                        header.set_xalign(0.0);
+                        header.add_css_class("heading");
+                        header.add_css_class("disc-header");
+                        row.set_header(Some(&header));
+                    }
+                    _ => row.set_header(None::<&gtk::Widget>),
+                }
+            }
+        ));
     }
 
     /// Usklađuje redove sa sesijom: isti skup numera → osveži na mestu, inače gradi.
@@ -67,29 +101,16 @@ impl FlacsmithWindow {
         // Sadržaj redova + zaglavlja diskova (multi-disc).
         let files = imp.session.files();
         let rows = imp.track_rows.borrow();
-        let multi_disc = {
-            let mut discs = files.iter().map(|f| f.disc_number.unwrap_or(1));
-            let first = discs.next();
-            discs.any(|d| Some(d) != first)
-        };
-        let mut last_disc = None;
         for (f, ui) in files.iter().zip(rows.iter()) {
             // Izmena spolja (Revert, Edit Album, MusicBrainz…) zatvara otvoreno polje —
             // inače bi Enter vratio zastareli tekst.
             ui.stack.set_visible_child_name("view");
             fill_track_row(ui, f, imp.session.conversion_reason(f));
-            let disc = f.disc_number.unwrap_or(1);
-            if multi_disc && last_disc != Some(disc) {
-                let header = gtk::Label::new(Some(&format!("Disc {disc}")));
-                header.set_xalign(0.0);
-                header.add_css_class("heading");
-                header.add_css_class("disc-header");
-                ui.row.set_header(Some(&header));
-            } else {
-                ui.row.set_header(None::<&gtk::Widget>);
-            }
-            last_disc = Some(disc);
         }
+        drop(rows);
+        drop(files);
+        // Brojevi diska su se možda promenili (Edit Album, MusicBrainz) → zaglavlja iznova.
+        imp.track_list.invalidate_headers();
     }
 
     fn track_row(&self, id: u64) -> Option<TrackRowUi> {

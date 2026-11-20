@@ -1893,11 +1893,14 @@ impl FlacsmithWindow {
                 op.status_label.set_text("No matching releases found.");
             }
             Ok(list) => {
-                // Izdanja sa istim brojem numera kao naš album dobijaju ✓.
-                let ours = imp.session.files().len() as u32;
-                let matching = list.iter().filter(|r| r.track_count == Some(ours)).count();
+                // Izdanja koja se slažu sa našim albumom (ceo album ili jedan njegov
+                // disk) dobijaju ✓.
+                use crate::musicbrainz::Fit;
+                let groups = crate::mb_apply::disc_groups(&imp.session.files());
+                let ours: u32 = groups.values().sum();
+                let matching = list.iter().filter(|r| r.fit(&groups) != Fit::No).count();
                 op.status_label.set_text(&format!(
-                    "{} release{} · {} with {} tracks like your album (✓). Double-click to preview.",
+                    "{} release{} · {} match your album ({} tracks) ✓. Double-click to preview.",
                     list.len(),
                     if list.len() == 1 { "" } else { "s" },
                     matching,
@@ -1908,10 +1911,20 @@ impl FlacsmithWindow {
                     row.set_title(&glib::markup_escape_text(&r.title));
                     row.set_subtitle(&glib::markup_escape_text(&r.summary()));
                     row.set_activatable(true);
-                    if r.track_count == Some(ours) {
+                    let why = match r.fit(&groups) {
+                        Fit::Whole => Some("Same number of tracks as your album".to_string()),
+                        Fit::Disc(d) => Some(format!(
+                            "Disc {d} of this release has the same number of tracks as your album"
+                        )),
+                        Fit::DiscUnknown => Some(format!(
+                            "A disc of this release has {ours} tracks — set the disc number in Edit Album so the right one is used"
+                        )),
+                        Fit::No => None,
+                    };
+                    if let Some(why) = why {
                         let ok = gtk::Image::from_icon_name("object-select-symbolic");
                         ok.add_css_class("success");
-                        ok.set_tooltip_text(Some("Same number of tracks as your album"));
+                        ok.set_tooltip_text(Some(&why));
                         row.add_suffix(&ok);
                     }
 
@@ -1986,106 +1999,22 @@ impl FlacsmithWindow {
         let only_empty = op.only_empty_switch.is_active();
         let set_titles = op.titles_switch.is_active();
 
-        let album = detail.release.title.clone();
-        let album_artist = detail.release.artist.clone();
-        let year = detail.release.year();
-        let total = detail.release.track_count;
-
-        let is_empty = |o: &Option<String>| o.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true);
-
-        let mut changed = 0u32;
-        imp.session.edit(|files| {
-            for f in files.iter_mut() {
-                let mut any = false;
-
-                if !only_empty || is_empty(&f.album) {
-                    if f.album.as_deref() != Some(album.as_str()) {
-                        f.album = Some(album.clone());
-                        any = true;
-                    }
-                }
-                // Numera iz MB izdanja (po broju numere + disku ako je poznat).
-                let mb_track = f.track_number.and_then(|tn| {
-                    detail.tracks.iter().find(|t| {
-                        t.position == tn && f.disc_number.map(|d| d == t.disc).unwrap_or(true)
-                    })
-                });
-
-                // Izvođač numere (ARTIST — ono što plejeri prikazuju). Uparena numera
-                // dobija MB izvođača numere (fallback: izvođač izdanja); neuparena samo
-                // ako je prazna / prati izvođača albuma (ne-VA) — vidi
-                // `track_artist_follows_album`. Mora pre izmene album_artist-a.
-                if !only_empty || is_empty(&f.artist) {
-                    let target = match mb_track {
-                        Some(t) => Some(t.artist.clone().unwrap_or_else(|| album_artist.clone())),
-                        None if !f.compilation
-                            && crate::models::audio_file::track_artist_follows_album(
-                                f.artist.as_deref(),
-                                f.album_artist.as_deref(),
-                                Some(album_artist.as_str()),
-                            ) =>
-                        {
-                            Some(album_artist.clone())
-                        }
-                        None => None,
-                    };
-                    if let Some(a) = target.filter(|a| !a.trim().is_empty()) {
-                        if f.artist.as_deref() != Some(a.as_str()) {
-                            f.artist = Some(a.clone());
-                            if let Some(ct) = f.cue_track.as_mut() {
-                                ct.performer = Some(a);
-                            }
-                            any = true;
-                        }
-                    }
-                }
-
-                if !only_empty || is_empty(&f.album_artist) {
-                    if f.album_artist.as_deref() != Some(album_artist.as_str()) {
-                        f.album_artist = Some(album_artist.clone());
-                        any = true;
-                    }
-                }
-                if let Some(y) = &year {
-                    if !only_empty || is_empty(&f.year) {
-                        if f.year.as_deref() != Some(y.as_str()) {
-                            f.year = Some(y.clone());
-                            any = true;
-                        }
-                    }
-                }
-                if let Some(t) = total {
-                    if !only_empty || f.total_tracks.is_none() {
-                        if f.total_tracks != Some(t) {
-                            f.total_tracks = Some(t);
-                            any = true;
-                        }
-                    }
-                }
-
-                // Naslovi: poklopi po broju numere (+ disku ako je poznat).
-                if set_titles {
-                    if let Some(mb) = mb_track {
-                        if (!only_empty || is_empty(&f.title)) && !mb.title.is_empty() {
-                            if f.title.as_deref() != Some(mb.title.as_str()) {
-                                f.title = Some(mb.title.clone());
-                                if let Some(ct) = f.cue_track.as_mut() {
-                                    ct.title = mb.title.clone();
-                                }
-                                any = true;
-                            }
-                        }
-                    }
-                }
-
-                if any {
-                    changed += 1;
-                }
-            }
-        });
+        let outcome = imp
+            .session
+            .edit(|files| crate::mb_apply::apply_release(files, &detail, only_empty, set_titles));
+        let (changed, unknown_disc) = (outcome.changed, outcome.unknown_disc);
 
         op.dialog.close();
-        if changed == 0 {
+        if unknown_disc > 0 {
+            // Izdanje ima više diskova, a za ove numere ne znamo koji je njihov.
+            let toast = adw::Toast::new(&format!(
+                "Titles not filled for {} track{} — disc number unknown. Set it in Edit Album, then apply again.",
+                unknown_disc,
+                if unknown_disc == 1 { "" } else { "s" }
+            ));
+            toast.set_timeout(8);
+            self.imp().toast_overlay.add_toast(toast);
+        } else if changed == 0 {
             // Bez izmena — reci zašto, umesto "Filled tags for 0 tracks".
             let toast = adw::Toast::new(if only_empty {
                 "No tags changed — the album is already tagged (turn off “Only Fill Empty Tags” to replace)"
@@ -2260,20 +2189,50 @@ impl FlacsmithWindow {
             .iter()
             .map(|f| (f.filename.clone(), f.title.clone()))
             .collect();
+        // Redovi poređenja: MB numera ↔ naša numera po ISTOM pravilu kao Apply (disk +
+        // broj numere), ne po redosledu. Naše neuparene numere idu na kraj.
+        let pairs: Vec<(Option<usize>, Option<usize>)> = {
+            let matches = crate::mb_apply::match_tracks(&imp.session.files(), &detail);
+            let mut v: Vec<(Option<usize>, Option<usize>)> = (0..mb_rows.len())
+                .map(|k| (Some(k), matches.iter().position(|m| *m == Some(k))))
+                .collect();
+            v.extend(
+                (0..locals.len())
+                    .filter(|i| matches[*i].is_none())
+                    .map(|i| (None, Some(i))),
+            );
+            v
+        };
 
         let mb_count = mb_rows.len();
         let local_count = locals.len();
 
-        // Red sa brojevima numera (zeleno ako se poklapa, narandžasto ako ne).
+        // Red sa brojevima numera (zeleno ako se slaže, narandžasto ako ne). Više
+        // diskova: i naš album od jednog diska se slaže sa svojim diskom izdanja.
+        use crate::musicbrainz::Fit;
         let count = gtk::Label::new(None);
         count.set_halign(gtk::Align::Start);
         count.set_use_markup(true);
-        let counts_match = mb_count == local_count;
+        count.set_wrap(true);
+        count.set_xalign(0.0);
+        let fit = detail.release.fit(&crate::mb_apply::disc_groups(&imp.session.files()));
+        let counts_match = matches!(fit, Fit::Whole | Fit::Disc(_));
+        let mb_part = if multi {
+            format!("<b>{}</b> tracks on {} discs", mb_count, detail.disc_count)
+        } else {
+            format!("<b>{}</b> tracks", mb_count)
+        };
+        let note = match fit {
+            Fit::Whole => String::new(),
+            Fit::Disc(d) => format!("    —  matches disc {d}; only disc {d} will be filled"),
+            Fit::DiscUnknown => "    —  a disc matches, but your tracks have no disc number; \
+                                 set it in Edit Album"
+                .to_string(),
+            Fit::No => "    —  counts differ".to_string(),
+        };
         count.set_markup(&format!(
-            "MusicBrainz: <b>{}</b> tracks    ·    Your files: <b>{}</b> tracks{}",
-            mb_count,
-            local_count,
-            if counts_match { "" } else { "    —  counts differ" }
+            "MusicBrainz: {}    ·    Your files: <b>{}</b> tracks{}",
+            mb_part, local_count, note
         ));
         count.add_css_class(if counts_match { "count-ok" } else { "count-warn" });
         body.append(&count);
@@ -2336,17 +2295,14 @@ impl FlacsmithWindow {
                 while let Some(c) = list.first_child() {
                     list.remove(&c);
                 }
-                let n = mb_rows.len().max(locals.len());
-                for i in 0..n {
-                    let num = mb_rows
-                        .get(i)
-                        .map(|(num, _)| num.clone())
-                        .unwrap_or_else(|| format!("{:02}", i + 1));
-                    let (mb_title, mb_present) = match mb_rows.get(i) {
+                for (mb_i, local_i) in pairs.iter().copied() {
+                    let mb_row = mb_i.and_then(|k| mb_rows.get(k));
+                    let num = mb_row.map(|(num, _)| num.clone()).unwrap_or_else(|| "—".into());
+                    let (mb_title, mb_present) = match mb_row {
                         Some((_, t)) => (t.clone(), true),
                         None => ("—".to_string(), false),
                     };
-                    let (local, local_present) = match locals.get(i) {
+                    let (local, local_present) = match local_i.and_then(|i| locals.get(i)) {
                         Some((fname, title)) => {
                             let v = if show_tags {
                                 title

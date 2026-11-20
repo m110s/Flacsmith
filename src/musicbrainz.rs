@@ -23,8 +23,23 @@ pub struct MbRelease {
     /// ISO kod zemlje izdanja ("GB", "US"…).
     pub country: Option<String>,
     pub track_count: Option<u32>,
+    /// Broj numera po disku (redom: disk 1, 2…); prazno ako MB ne javi.
+    pub disc_tracks: Vec<u32>,
     /// Izdavačka kuća (label), ako je poznata.
     pub label: Option<String>,
+}
+
+/// Kako se naš album slaže sa izdanjem (po broju numera).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    /// Isti ukupan broj numera — ceo album.
+    Whole,
+    /// Naš album je jedan disk izdanja sa više diskova (npr. učitan samo CD1).
+    Disc(u32),
+    /// Neki disk izdanja ima isto numera, ali ne znamo koji je naš (više kandidata,
+    /// a numere nemaju broj diska).
+    DiscUnknown,
+    No,
 }
 
 impl MbRelease {
@@ -50,12 +65,46 @@ impl MbRelease {
             parts.push(c.clone());
         }
         if let Some(n) = self.track_count {
-            parts.push(format!("{} tracks", n));
+            if self.disc_tracks.len() > 1 {
+                parts.push(format!("{} tracks on {} discs", n, self.disc_tracks.len()));
+            } else {
+                parts.push(format!("{} tracks", n));
+            }
         }
         if let Some(l) = &self.label {
             parts.push(l.clone());
         }
         parts.join(" · ")
+    }
+
+    /// Slaganje sa našim albumom: `ours` = broj naših numera po disku (`None` = numere
+    /// bez broja diska). Ceo album → `Whole`; album od jednog diska koji odgovara disku
+    /// izdanja sa više diskova → `Disc(n)` (bez broja diska: samo ako je kandidat jedan).
+    pub fn fit(&self, ours: &std::collections::BTreeMap<Option<u32>, u32>) -> Fit {
+        let total: u32 = ours.values().sum();
+        if total > 0 && self.track_count == Some(total) {
+            return Fit::Whole;
+        }
+        if self.disc_tracks.len() < 2 || ours.len() != 1 {
+            return Fit::No;
+        }
+        let (disc, count) = ours.iter().next().map(|(d, c)| (*d, *c)).unwrap();
+        match disc {
+            Some(d) => match self.disc_tracks.get((d as usize).wrapping_sub(1)) {
+                Some(n) if *n == count => Fit::Disc(d),
+                _ => Fit::No,
+            },
+            None => {
+                let hits: Vec<usize> = (0..self.disc_tracks.len())
+                    .filter(|i| self.disc_tracks[*i] == count)
+                    .collect();
+                match hits.as_slice() {
+                    [] => Fit::No,
+                    [i] => Fit::Disc(*i as u32 + 1),
+                    _ => Fit::DiscUnknown,
+                }
+            }
+        }
     }
 }
 
@@ -285,6 +334,17 @@ pub fn search_releases(album: &str, artist: &str, limit: u32) -> Result<Vec<MbRe
             .and_then(|l| l.get("name"))
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
+        // Pretraga daje `media[].track-count` (redom po diskovima).
+        let disc_tracks = r
+            .get("media")
+            .and_then(|m| m.as_array())
+            .map(|media| {
+                media
+                    .iter()
+                    .map(|m| m.get("track-count").and_then(|v| v.as_u64()).unwrap_or(0) as u32)
+                    .collect()
+            })
+            .unwrap_or_default();
 
         out.push(MbRelease {
             id,
@@ -293,6 +353,7 @@ pub fn search_releases(album: &str, artist: &str, limit: u32) -> Result<Vec<MbRe
             date,
             country,
             track_count,
+            disc_tracks,
             label,
         });
     }
@@ -380,6 +441,9 @@ pub fn fetch_release(mbid: &str) -> Result<MbReleaseDetail, String> {
     } else {
         Some(tracks.len() as u32)
     };
+    let disc_tracks = (1..=disc_count)
+        .map(|d| tracks.iter().filter(|t| t.disc == d).count() as u32)
+        .collect();
 
     Ok(MbReleaseDetail {
         release: MbRelease {
@@ -389,6 +453,7 @@ pub fn fetch_release(mbid: &str) -> Result<MbReleaseDetail, String> {
             date,
             country,
             track_count,
+            disc_tracks,
             label,
         },
         tracks,
@@ -431,6 +496,41 @@ mod tests {
         let (url, h) = serve(vec![503, 503, 200]);
         assert_eq!(get(&url).unwrap(), "{\"ok\":true}");
         h.join().unwrap();
+    }
+
+    fn release(discs: &[u32]) -> MbRelease {
+        MbRelease {
+            id: String::new(),
+            title: String::new(),
+            artist: String::new(),
+            date: None,
+            country: None,
+            track_count: Some(discs.iter().sum()),
+            disc_tracks: discs.to_vec(),
+            label: None,
+        }
+    }
+
+    fn ours(groups: &[(Option<u32>, u32)]) -> std::collections::BTreeMap<Option<u32>, u32> {
+        groups.iter().copied().collect()
+    }
+
+    #[test]
+    fn fit_whole_and_single_disc() {
+        let two = release(&[15, 15]);
+        // Oba CD-a (sa ili bez broja diska) → ceo album.
+        assert_eq!(two.fit(&ours(&[(Some(1), 15), (Some(2), 15)])), Fit::Whole);
+        assert_eq!(two.fit(&ours(&[(None, 30)])), Fit::Whole);
+        // Samo CD2 (broj diska iz foldera/taga) → disk 2.
+        assert_eq!(two.fit(&ours(&[(Some(2), 15)])), Fit::Disc(2));
+        // 15 numera bez broja diska, a oba diska imaju 15 → ne pogađamo.
+        assert_eq!(two.fit(&ours(&[(None, 15)])), Fit::DiscUnknown);
+        // Jedan kandidat → taj disk.
+        assert_eq!(release(&[15, 12]).fit(&ours(&[(None, 12)])), Fit::Disc(2));
+        // Pogrešan broj numera / jedan disk izdanja koji se ne slaže.
+        assert_eq!(two.fit(&ours(&[(Some(1), 14)])), Fit::No);
+        assert_eq!(release(&[15]).fit(&ours(&[(None, 14)])), Fit::No);
+        assert_eq!(two.fit(&ours(&[(Some(3), 15)])), Fit::No);
     }
 
     #[test]

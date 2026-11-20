@@ -126,6 +126,15 @@ impl AudioFile {
     /// - `.cue`        → razdvaja na pojedinačne numere
     /// - audio fajl    → ako postoji sibling `.cue` (jedan fajl album) razdvaja, inače jedna pesma
     pub fn collect_from_path(path: PathBuf) -> Vec<AudioFile> {
+        let mut files = Self::collect_from_path_tags(path);
+        for f in files.iter_mut() {
+            fill_disc_from_folder(f);
+        }
+        files
+    }
+
+    /// Kao `collect_from_path`, samo iz tagova / CUE-a (bez broja diska iz foldera).
+    fn collect_from_path_tags(path: PathBuf) -> Vec<AudioFile> {
         let ext = path
             .extension()
             .and_then(|s| s.to_str())
@@ -385,30 +394,24 @@ impl AudioFile {
         }
     }
 
-    /// Osnova imena izlaznog fajla (bez ekstenzije), očišćena za fajl-sistem.
-    /// Multi-disc (disc_total > 1): prefiks "D-" ispred broja numere da se istoimene
-    /// numere sa različitih diskova ne pregaze u istom Converted/ folderu.
+    /// Osnova imena izlaznog fajla (bez ekstenzije), očišćena za fajl-sistem. Izlaz ide
+    /// u folder izvora, pa običan fajl zadržava svoje ime (CD1/ i CD2/ su već odvojeni).
+    /// CUE numera: "NN - Naslov"; na albumu sa više diskova prefiks "D-", jer CUE-ovi
+    /// dva diska u istom folderu daju iste "01 - …".
     pub fn output_stem(&self) -> String {
-        let disc_prefix = match (self.disc_total, self.disc_number) {
-            (Some(total), Some(disc)) if total > 1 => format!("{}-", disc),
-            _ => String::new(),
-        };
-
         if let Some(t) = &self.cue_track {
+            // Disk-folder (CD1/, CD2/) već razdvaja diskove — prefiks ne treba.
+            let in_disc_folder = self.path.parent().and_then(disc_folder_number).is_some();
+            let disc_prefix = match (self.disc_total, self.disc_number) {
+                (Some(total), Some(disc)) if total > 1 && !in_disc_folder => format!("{}-", disc),
+                _ => String::new(),
+            };
             format!("{}{:02} - {}", disc_prefix, t.number, sanitize_filename(&t.title))
-        } else if disc_prefix.is_empty() {
+        } else {
             self.path
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| "output".to_string())
-        } else {
-            // Pojedinačni fajl na multi-disc albumu: prefiksuj originalno ime fajla.
-            let stem = self
-                .path
-                .file_stem()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| "output".to_string());
-            format!("{}{}", disc_prefix, stem)
         }
     }
 
@@ -551,20 +554,50 @@ pub fn effective_track_artist(f: &AudioFile) -> Option<String> {
 /// Služi da se odluči da li novo dodavanje pripada albumu koji je već u listi.
 pub fn album_key(path: &std::path::Path) -> std::path::PathBuf {
     let dir = path.parent().unwrap_or(path);
-    let name = dir
+    let is_cue = dir
         .file_name()
-        .map(|n| n.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let is_sub = name == "cue" || {
-        let rest = ["cd", "disc", "disk"]
-            .iter()
-            .find_map(|p| name.strip_prefix(p))
-            .map(|r| r.trim_start_matches([' ', '_', '-', '.']));
-        rest.is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_digit()))
-    };
+        .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("cue"));
+    let is_sub = is_cue || disc_folder_number(dir).is_some();
     match (is_sub, dir.parent()) {
         (true, Some(up)) => up.to_path_buf(),
         _ => dir.to_path_buf(),
+    }
+}
+
+/// Broj diska iz imena foldera: `CD1`, `CD 2`, `Disc_3`, `disk-4`, `cd.5` → 1…5.
+pub fn disc_folder_number(dir: &Path) -> Option<u32> {
+    let name = dir.file_name()?.to_string_lossy().to_lowercase();
+    let rest = ["cd", "disc", "disk"]
+        .iter()
+        .find_map(|p| name.strip_prefix(p))?
+        .trim_start_matches([' ', '_', '-', '.']);
+    if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse().ok().filter(|n| *n > 0)
+}
+
+/// Numera iz disk-foldera (`Album/CD2/…`) bez DISCNUMBER taga dobija broj diska iz
+/// imena foldera, a bez DISCTOTAL taga — najveći broj disk-foldera pored njega.
+fn fill_disc_from_folder(f: &mut AudioFile) {
+    let Some(dir) = f.path.parent() else { return };
+    let Some(n) = disc_folder_number(dir) else { return };
+    if f.disc_number.is_none() {
+        f.disc_number = Some(n);
+    }
+    if f.disc_total.is_none() {
+        let siblings = dir
+            .parent()
+            .and_then(|album| std::fs::read_dir(album).ok())
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| e.path().is_dir())
+                    .filter_map(|e| disc_folder_number(&e.path()))
+                    .max()
+                    .unwrap_or(n)
+            })
+            .unwrap_or(n);
+        f.disc_total = Some(siblings.max(n));
     }
 }
 
@@ -614,8 +647,35 @@ fn sanitize_filename(name: &str) -> String {
 
 #[cfg(test)]
 mod album_key_tests {
-    use super::album_key;
-    use std::path::{Path, PathBuf};
+    use super::*;
+
+    fn file_at(path: PathBuf) -> AudioFile {
+        AudioFile {
+            id: 0,
+            filename: String::new(),
+            path,
+            sample_rate: 44_100,
+            bit_depth: 16,
+            bitrate_kbps: None,
+            codec: "FLAC".into(),
+            lossless: true,
+            file_size: 0,
+            total_ms: 0,
+            title: None,
+            track_number: None,
+            artist: None,
+            album: None,
+            album_artist: None,
+            year: None,
+            genre: None,
+            total_tracks: None,
+            disc_number: None,
+            disc_total: None,
+            compilation: false,
+            has_embedded_cover: false,
+            cue_track: None,
+        }
+    }
 
     #[test]
     fn disc_and_cue_subfolders_belong_to_album() {
@@ -628,6 +688,34 @@ mod album_key_tests {
         // "CD Singles" / "Discography" nisu diskovi
         assert_eq!(album_key(Path::new("/m/CD Singles/01.flac")), PathBuf::from("/m/CD Singles"));
         assert_eq!(album_key(Path::new("/m/Discography/01.flac")), PathBuf::from("/m/Discography"));
+    }
+
+    #[test]
+    fn disc_number_from_folder() {
+        assert_eq!(disc_folder_number(Path::new("/m/A/CD2")), Some(2));
+        assert_eq!(disc_folder_number(Path::new("/m/A/Disc 3")), Some(3));
+        assert_eq!(disc_folder_number(Path::new("/m/A/disk_10")), Some(10));
+        assert_eq!(disc_folder_number(Path::new("/m/A/CD Singles")), None);
+        assert_eq!(disc_folder_number(Path::new("/m/A/CD0")), None);
+
+        let root = std::env::temp_dir().join(format!("flacsmith-discs-{}", std::process::id()));
+        for d in ["CD1", "CD2", "CD3", "Covers"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let mut f = file_at(root.join("CD2/01.flac"));
+        fill_disc_from_folder(&mut f);
+        assert_eq!((f.disc_number, f.disc_total), (Some(2), Some(3)));
+        // Tag ima prednost nad folderom.
+        let mut g = file_at(root.join("CD2/02.flac"));
+        g.disc_number = Some(5);
+        g.disc_total = Some(6);
+        fill_disc_from_folder(&mut g);
+        assert_eq!((g.disc_number, g.disc_total), (Some(5), Some(6)));
+        // Običan folder albuma: bez broja diska.
+        let mut h = file_at(root.join("01.flac"));
+        fill_disc_from_folder(&mut h);
+        assert_eq!(h.disc_number, None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 
