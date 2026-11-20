@@ -23,6 +23,18 @@ fn offered_formats(files: &[AudioFile]) -> Vec<ConversionProfile> {
         .collect()
 }
 
+/// Svi potomci widgeta (dubinski), uključujući one iz template-a (npr. popover liste).
+fn descendants(root: &gtk::Widget) -> Vec<gtk::Widget> {
+    let mut out = Vec::new();
+    let mut child = root.first_child();
+    while let Some(w) = child {
+        out.extend(descendants(&w));
+        child = w.next_sibling();
+        out.push(w);
+    }
+    out
+}
+
 /// Prvi `GtkLabel` sa datim tekstom u stablu widgeta (npr. naslov `AdwPreferencesGroup`).
 fn find_label(root: &gtk::Widget, text: &str) -> Option<gtk::Label> {
     let mut child = root.first_child();
@@ -71,9 +83,45 @@ fn format_combo_row(offered: &[ConversionProfile]) -> (adw::ComboRow, Vec<Conver
     row.set_title("Format");
     row.set_model(Some(&gtk::FlattenListModel::new(Some(sections))));
 
-    // Lista koja se otvara: podrazumevana fabrika (tekst stavke + ✓).
-    let default = row.factory();
-    row.set_list_factory(default.as_ref());
+    // Lista koja se otvara: tekst stavke centriran; ✓ desno uvek zauzima mesto (samo je
+    // providan kad stavka nije izabrana), a levo je prazno mesto iste širine — tako je
+    // tekst tačno na sredini i ne pomera se kad dobije ✓.
+    let list = gtk::SignalListItemFactory::new();
+    list.connect_setup(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let label = gtk::Label::new(None);
+        let check = gtk::Image::from_icon_name("object-select-symbolic");
+        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        spacer.set_size_request(16, -1);
+        let center = gtk::CenterBox::new();
+        center.set_start_widget(Some(&spacer));
+        center.set_center_widget(Some(&label));
+        center.set_end_widget(Some(&check));
+        check.set_margin_start(6);
+        spacer.set_margin_end(6);
+        check.set_opacity(if item.is_selected() { 1.0 } else { 0.0 });
+        item.connect_selected_notify(move |it| {
+            check.set_opacity(if it.is_selected() { 1.0 } else { 0.0 });
+        });
+        item.set_child(Some(&center));
+    });
+    list.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let text = item
+            .item()
+            .and_downcast::<gtk::StringObject>()
+            .map(|s| s.string().to_string())
+            .unwrap_or_default();
+        if let Some(label) = item
+            .child()
+            .and_downcast::<gtk::CenterBox>()
+            .and_then(|c| c.center_widget())
+            .and_downcast::<gtk::Label>()
+        {
+            label.set_label(&text);
+        }
+    });
+    row.set_list_factory(Some(&list));
 
     // Sam red: "Format · kvalitet".
     let selected = gtk::SignalListItemFactory::new();
@@ -99,7 +147,8 @@ fn format_combo_row(offered: &[ConversionProfile]) -> (adw::ComboRow, Vec<Conver
     headers.connect_setup(|_, header| {
         if let Some(header) = header.downcast_ref::<gtk::ListHeader>() {
             let label = gtk::Label::new(None);
-            label.set_xalign(0.0);
+            label.set_hexpand(true);
+            label.set_xalign(0.5);
             label.add_css_class("heading");
             label.add_css_class("dim-label");
             header.set_child(Some(&label));
@@ -113,6 +162,14 @@ fn format_combo_row(offered: &[ConversionProfile]) -> (adw::ComboRow, Vec<Conver
         }
     });
     row.set_header_factory(Some(&headers));
+
+    // Lista sva tri formata (12 stavki + 3 zaglavlja) je viša od Adw ograničenja liste
+    // (400 px) — skrolovala bi se i sakrila zaglavlje "FLAC". Dovoljno visoko za sve.
+    for w in descendants(row.upcast_ref()) {
+        if let Some(sw) = w.downcast_ref::<gtk::ScrolledWindow>() {
+            sw.set_max_content_height(sw.max_content_height().max(560));
+        }
+    }
 
     (row, choices)
 }
