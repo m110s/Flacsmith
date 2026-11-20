@@ -88,19 +88,27 @@ impl FlacsmithWindow {
         // ── Izlaz: format + kvalitet u jednom redu, procena, brisanje originala ──
         let out_group = adw::PreferencesGroup::new();
         out_group.set_title("Output");
-        out_group.set_description(Some(
+        // Objašnjenje kuda idu fajlovi — na hover (ikonica uz naslov), ne kao dva reda teksta.
+        let info = gtk::Image::from_icon_name("help-about-symbolic");
+        info.add_css_class("dim-label");
+        info.set_valign(gtk::Align::Center);
+        info.set_tooltip_text(Some(
             "Converted files are written to the album folder; the originals are moved to an “Original” folder next to them.",
         ));
-        let format_row = adw::ActionRow::new();
-        format_row.set_title("Format");
+        out_group.set_header_suffix(Some(&info));
+
+        // Format: AdwComboRow (ceo red otvara listu, izbor sa ✓); kvalitet je ravan
+        // padajući meni desno od izabranog formata, u istom redu.
         let names: Vec<&str> = offered.iter().map(|p| p.format_name()).collect();
-        let format_dd = gtk::DropDown::from_strings(&names);
-        format_dd.set_valign(gtk::Align::Center);
-        format_dd.set_tooltip_text(Some("Format"));
+        let format_row = adw::ComboRow::new();
+        format_row.set_title("Format");
+        format_row.set_model(Some(&gtk::StringList::new(&names)));
+        let format_dd = format_row.clone();
         let quality_dd = gtk::DropDown::from_strings(&[]);
         quality_dd.set_valign(gtk::Align::Center);
+        quality_dd.add_css_class("flat");
+        quality_dd.add_css_class("combo-value");
         quality_dd.set_tooltip_text(Some("Quality"));
-        format_row.add_suffix(&format_dd);
         format_row.add_suffix(&quality_dd);
         out_group.add(&format_row);
 
