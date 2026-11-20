@@ -22,6 +22,59 @@ fn offered_formats(files: &[AudioFile]) -> Vec<ConversionProfile> {
         .collect()
 }
 
+/// Prvi `GtkLabel` sa datim tekstom u stablu widgeta (npr. naslov `AdwPreferencesGroup`).
+fn find_label(root: &gtk::Widget, text: &str) -> Option<gtk::Label> {
+    let mut child = root.first_child();
+    while let Some(w) = child {
+        if let Some(l) = w.downcast_ref::<gtk::Label>() {
+            if l.label() == text {
+                return Some(l.clone());
+            }
+        }
+        if let Some(found) = find_label(&w, text) {
+            return Some(found);
+        }
+        child = w.next_sibling();
+    }
+    None
+}
+
+/// Prikaz izabrane vrednosti (`GtkDropDown` / `AdwComboRow`) stalne širine — širina
+/// najdužeg od `texts` — da se red ne pomera kad se vrednost promeni. Lista koja se
+/// otvara zadržava podrazumevani izgled (sa ✓).
+fn fixed_width_value(widget: &impl IsA<glib::Object>, texts: &[&str], xalign: f32) {
+    let obj = widget.upcast_ref::<glib::Object>();
+    let default = obj.property::<Option<gtk::ListItemFactory>>("factory");
+    obj.set_property("list-factory", default.as_ref());
+
+    let texts: Vec<String> = texts.iter().map(|s| s.to_string()).collect();
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(move |_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let label = gtk::Label::new(None);
+        label.set_xalign(xalign);
+        let width = texts
+            .iter()
+            .map(|t| label.create_pango_layout(Some(t)).pixel_size().0)
+            .max()
+            .unwrap_or(0);
+        label.set_size_request(width, -1);
+        item.set_child(Some(&label));
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let text = item
+            .item()
+            .and_downcast::<gtk::StringObject>()
+            .map(|s| s.string().to_string())
+            .unwrap_or_default();
+        if let Some(label) = item.child().and_downcast::<gtk::Label>() {
+            label.set_label(&text);
+        }
+    });
+    obj.set_property("factory", Some(factory.upcast_ref::<gtk::ListItemFactory>()));
+}
+
 /// Početni izbor: poslednji korišćen profil ako je ponuđen, inače prvi ponuđen
 /// format (FLAC → Opus → MP3) u podrazumevanom kvalitetu.
 fn initial_profile(last: ConversionProfile, offered: &[ConversionProfile]) -> ConversionProfile {
@@ -88,27 +141,32 @@ impl FlacsmithWindow {
         // ── Izlaz: format + kvalitet u jednom redu, procena, brisanje originala ──
         let out_group = adw::PreferencesGroup::new();
         out_group.set_title("Output");
-        // Objašnjenje kuda idu fajlovi — na hover (ikonica uz naslov), ne kao dva reda teksta.
-        let info = gtk::Image::from_icon_name("help-about-symbolic");
-        info.add_css_class("dim-label");
-        info.set_valign(gtk::Align::Center);
-        info.set_tooltip_text(Some(
-            "Converted files are written to the album folder; the originals are moved to an “Original” folder next to them.",
-        ));
-        out_group.set_header_suffix(Some(&info));
+        // Objašnjenje kuda idu fajlovi — tooltip na naslovu, ne dva reda teksta.
+        if let Some(title) = find_label(out_group.upcast_ref(), "Output") {
+            title.set_tooltip_text(Some(
+                "Converted files are written to the album folder; the originals are moved to an “Original” folder next to them.",
+            ));
+        }
 
         // Format: AdwComboRow (ceo red otvara listu, izbor sa ✓); kvalitet je ravan
-        // padajući meni desno od izabranog formata, u istom redu.
+        // padajući meni desno od izabranog formata, u istom redu. Obe vrednosti imaju
+        // stalnu širinu (najduži tekst), pa se ništa ne pomera pri promeni formata.
         let names: Vec<&str> = offered.iter().map(|p| p.format_name()).collect();
+        let all_formats: Vec<&str> = FORMATS.iter().map(|p| p.format_name()).collect();
+        let all_qualities: Vec<String> =
+            FORMATS.iter().flat_map(|p| p.qualities()).map(|q| q.quality_name()).collect();
+        let all_qualities: Vec<&str> = all_qualities.iter().map(String::as_str).collect();
         let format_row = adw::ComboRow::new();
         format_row.set_title("Format");
         format_row.set_model(Some(&gtk::StringList::new(&names)));
+        fixed_width_value(&format_row, &all_formats, 1.0);
         let format_dd = format_row.clone();
         let quality_dd = gtk::DropDown::from_strings(&[]);
         quality_dd.set_valign(gtk::Align::Center);
         quality_dd.add_css_class("flat");
         quality_dd.add_css_class("combo-value");
         quality_dd.set_tooltip_text(Some("Quality"));
+        fixed_width_value(&quality_dd, &all_qualities, 0.0);
         format_row.add_suffix(&quality_dd);
         out_group.add(&format_row);
 
