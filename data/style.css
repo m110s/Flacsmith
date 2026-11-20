@@ -188,9 +188,3 @@ preferencesgroup > box > box.header.single-line {
     min-height: 0;
     margin-bottom: 6px;
 }
-
-/* Kvalitet u redu "Format" (Convert): ravan padajući meni koji izgleda kao vrednost
-   AdwComboRow-a pored njega — običan, ne podebljan tekst. */
-dropdown.combo-value > button {
-    font-weight: normal;
-}

@@ -3,6 +3,7 @@
 
 use super::{format_file_size, FlacsmithWindow};
 use crate::models::conversion_profile::FORMATS;
+use gtk::gio;
 use crate::models::{AudioFile, ConversionProfile};
 use crate::settings::AppSettings;
 use gtk::glib;
@@ -39,40 +40,81 @@ fn find_label(root: &gtk::Widget, text: &str) -> Option<gtk::Label> {
     None
 }
 
-/// Prikaz izabrane vrednosti (`GtkDropDown` / `AdwComboRow`) stalne širine — širina
-/// najdužeg od `texts` — da se red ne pomera kad se vrednost promeni. Lista koja se
-/// otvara zadržava podrazumevani izgled (sa ✓).
-fn fixed_width_value(widget: &impl IsA<glib::Object>, texts: &[&str], xalign: f32) {
-    let obj = widget.upcast_ref::<glib::Object>();
-    let default = obj.property::<Option<gtk::ListItemFactory>>("factory");
-    obj.set_property("list-factory", default.as_ref());
+/// Red "Format": jedan `AdwComboRow` sa svim ponuđenim kombinacijama format + kvalitet.
+/// Lista je po sekcijama (zaglavlje FLAC / Opus / MP3, stavke "512 kbps"… sa ✓ —
+/// podrazumevana fabrika), a sam red prikazuje "Opus · 512 kbps". Vraća red i
+/// kombinacije redom kao u listi (indeks = `selected`).
+fn format_combo_row(offered: &[ConversionProfile]) -> (adw::ComboRow, Vec<ConversionProfile>) {
+    // Svaki format = jedna sekcija (`FlattenListModel` daje sekcije po pod-modelu).
+    let sections = gio::ListStore::new::<gio::ListStore>();
+    let mut items: Vec<(gtk::StringObject, ConversionProfile)> = Vec::new();
+    for format in offered {
+        let section = gio::ListStore::new::<gtk::StringObject>();
+        for q in format.qualities() {
+            let obj = gtk::StringObject::new(&q.quality_name());
+            section.append(&obj);
+            items.push((obj, q));
+        }
+        sections.append(&section);
+    }
+    let choices: Vec<ConversionProfile> = items.iter().map(|(_, p)| *p).collect();
+    let items = Rc::new(items);
+    let profile_of = {
+        let items = items.clone();
+        move |obj: Option<glib::Object>| -> Option<ConversionProfile> {
+            let obj = obj?;
+            items.iter().find(|(o, _)| o.upcast_ref::<glib::Object>() == &obj).map(|(_, p)| *p)
+        }
+    };
 
-    let texts: Vec<String> = texts.iter().map(|s| s.to_string()).collect();
-    let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(move |_, item| {
-        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        let label = gtk::Label::new(None);
-        label.set_xalign(xalign);
-        let width = texts
-            .iter()
-            .map(|t| label.create_pango_layout(Some(t)).pixel_size().0)
-            .max()
-            .unwrap_or(0);
-        label.set_size_request(width, -1);
-        item.set_child(Some(&label));
+    let row = adw::ComboRow::new();
+    row.set_title("Format");
+    row.set_model(Some(&gtk::FlattenListModel::new(Some(sections))));
+
+    // Lista koja se otvara: podrazumevana fabrika (tekst stavke + ✓).
+    let default = row.factory();
+    row.set_list_factory(default.as_ref());
+
+    // Sam red: "Format · kvalitet".
+    let selected = gtk::SignalListItemFactory::new();
+    selected.connect_setup(|_, item| {
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+            item.set_child(Some(&gtk::Label::new(None)));
+        }
     });
-    factory.connect_bind(|_, item| {
+    let profile_of_sel = profile_of.clone();
+    selected.connect_bind(move |_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        let text = item
-            .item()
-            .and_downcast::<gtk::StringObject>()
-            .map(|s| s.string().to_string())
+        let text = profile_of_sel(item.item())
+            .map(|p| format!("{} · {}", p.format_name(), p.quality_name()))
             .unwrap_or_default();
         if let Some(label) = item.child().and_downcast::<gtk::Label>() {
             label.set_label(&text);
         }
     });
-    obj.set_property("factory", Some(factory.upcast_ref::<gtk::ListItemFactory>()));
+    row.set_factory(Some(&selected));
+
+    // Zaglavlje sekcije: naziv formata.
+    let headers = gtk::SignalListItemFactory::new();
+    headers.connect_setup(|_, header| {
+        if let Some(header) = header.downcast_ref::<gtk::ListHeader>() {
+            let label = gtk::Label::new(None);
+            label.set_xalign(0.0);
+            label.add_css_class("heading");
+            label.add_css_class("dim-label");
+            header.set_child(Some(&label));
+        }
+    });
+    headers.connect_bind(move |_, header| {
+        let Some(header) = header.downcast_ref::<gtk::ListHeader>() else { return };
+        let name = profile_of(header.item()).map(|p| p.format_name()).unwrap_or_default();
+        if let Some(label) = header.child().and_downcast::<gtk::Label>() {
+            label.set_label(name);
+        }
+    });
+    row.set_header_factory(Some(&headers));
+
+    (row, choices)
 }
 
 /// Početni izbor: poslednji korišćen profil ako je ponuđen, inače prvi ponuđen
@@ -148,26 +190,9 @@ impl FlacsmithWindow {
             ));
         }
 
-        // Format: AdwComboRow (ceo red otvara listu, izbor sa ✓); kvalitet je ravan
-        // padajući meni desno od izabranog formata, u istom redu. Obe vrednosti imaju
-        // stalnu širinu (najduži tekst), pa se ništa ne pomera pri promeni formata.
-        let names: Vec<&str> = offered.iter().map(|p| p.format_name()).collect();
-        let all_formats: Vec<&str> = FORMATS.iter().map(|p| p.format_name()).collect();
-        let all_qualities: Vec<String> =
-            FORMATS.iter().flat_map(|p| p.qualities()).map(|q| q.quality_name()).collect();
-        let all_qualities: Vec<&str> = all_qualities.iter().map(String::as_str).collect();
-        let format_row = adw::ComboRow::new();
-        format_row.set_title("Format");
-        format_row.set_model(Some(&gtk::StringList::new(&names)));
-        fixed_width_value(&format_row, &all_formats, 1.0);
-        let format_dd = format_row.clone();
-        let quality_dd = gtk::DropDown::from_strings(&[]);
-        quality_dd.set_valign(gtk::Align::Center);
-        quality_dd.add_css_class("flat");
-        quality_dd.add_css_class("combo-value");
-        quality_dd.set_tooltip_text(Some("Quality"));
-        fixed_width_value(&quality_dd, &all_qualities, 0.0);
-        format_row.add_suffix(&quality_dd);
+        // Format + kvalitet: JEDAN AdwComboRow — lista po sekcijama (FLAC / Opus / MP3),
+        // izbor sa ✓; red prikazuje "Opus · 512 kbps".
+        let (format_row, choices) = format_combo_row(&offered);
         out_group.add(&format_row);
 
         let size_row = adw::ActionRow::new();
@@ -318,59 +343,26 @@ impl FlacsmithWindow {
             }
         ));
 
-        // Padajući meni kvaliteta prati format (FLAC ima samo jedan kvalitet).
-        let syncing = Rc::new(Cell::new(false));
-        let fill_quality = glib::clone!(
-            #[strong]
-            profile,
-            #[strong]
-            syncing,
-            #[weak]
-            quality_dd,
-            move || {
-                let p = profile.get();
-                let qualities = p.qualities();
-                let labels: Vec<String> = qualities.iter().map(|q| q.quality_name()).collect();
-                let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-                syncing.set(true);
-                quality_dd.set_model(Some(&gtk::StringList::new(&labels)));
-                let idx = qualities.iter().position(|q| *q == p).unwrap_or(0);
-                quality_dd.set_selected(idx as u32);
-                quality_dd.set_sensitive(qualities.len() > 1);
-                syncing.set(false);
-            }
-        );
-
-        let start_idx = offered.iter().position(|p| p.same_format(&profile.get())).unwrap_or(0);
-        format_dd.set_selected(start_idx as u32);
-        fill_quality();
+        let start_idx = choices.iter().position(|p| *p == profile.get()).unwrap_or(0);
+        format_row.set_selected(start_idx as u32);
         apply_format();
 
-        format_dd.connect_selected_notify(glib::clone!(
+        // Drugi format → numere iznova (već u formatu / podrazumevani izbor); samo
+        // drugi kvalitet → samo procena.
+        format_row.connect_selected_notify(glib::clone!(
             #[strong]
             profile,
             #[strong]
             apply_format,
-            move |dd| {
-                let Some(p) = offered.get(dd.selected() as usize).copied() else { return };
-                if !p.same_format(&profile.get()) {
-                    profile.set(p);
-                    fill_quality();
-                    apply_format();
-                }
-            }
-        ));
-        quality_dd.connect_selected_notify(glib::clone!(
-            #[strong]
-            profile,
             #[strong]
             refresh,
-            move |dd| {
-                if syncing.get() {
-                    return;
-                }
-                if let Some(q) = profile.get().qualities().get(dd.selected() as usize) {
-                    profile.set(*q);
+            move |row| {
+                let Some(p) = choices.get(row.selected() as usize).copied() else { return };
+                let format_changed = !p.same_format(&profile.get());
+                profile.set(p);
+                if format_changed {
+                    apply_format();
+                } else {
                     refresh();
                 }
             }
