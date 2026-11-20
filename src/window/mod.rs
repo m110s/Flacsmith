@@ -467,6 +467,12 @@ impl FlacsmithWindow {
 
     /// Veže prozor za signale sesije — jedino mesto gde stanje albuma pokreće UI.
     fn setup_session(&self) {
+        // Save traka: posle animacije sakrivanja skloni je (inače ostaje razmak ispod kartice).
+        self.imp().save_revealer.connect_child_revealed_notify(|r| {
+            if !r.is_child_revealed() && !r.reveals_child() {
+                r.set_visible(false);
+            }
+        });
         let session = self.imp().session.clone();
         session.connect_files_changed(glib::clone!(
             #[weak(rename_to = window)]
@@ -517,10 +523,15 @@ impl FlacsmithWindow {
         self.setup_file_monitors();
     }
 
-    /// Nesačuvane izmene: donja traka Save/Revert, "•" u naslovu, akcije.
+    /// Nesačuvane izmene: Save/Revert traka ispod kartice numera, "•" u naslovu, akcije.
     fn on_dirty_changed(&self) {
         let imp = self.imp();
         let dirty = imp.session.is_dirty();
+        // Traka je u kontejneru kartica (razmak 12): vidljiva samo dok ima izmena ili
+        // dok traje animacija sakrivanja (`setup_save_bar` je posle sakrije).
+        if dirty {
+            imp.save_revealer.set_visible(true);
+        }
         imp.save_revealer.set_reveal_child(dirty);
         self.update_window_title();
         self.update_actions();

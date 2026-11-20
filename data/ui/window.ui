@@ -416,6 +416,56 @@
                                             </property>
                                           </object>
                                         </child>
+                                        <!-- Nesačuvane izmene: u ISTOM kontejneru kao kartice → ista širina,
+                                             Save poravnat sa desnom ivicom kartice numera na svakoj
+                                             širini prozora. Sakriven (visible=false) kad nema izmena,
+                                             da razmak kontejnera ne ostane ispod kartice. -->
+                                        <child>
+                                          <object class="GtkRevealer" id="save_revealer">
+                                            <property name="transition-type">slide-up</property>
+                                            <property name="visible">false</property>
+                                            <property name="child">
+                                              <object class="GtkBox">
+                                                <property name="orientation">horizontal</property>
+                                                <property name="spacing">6</property>
+                                                <child>
+                                                  <object class="GtkLabel" id="save_label">
+                                                    <property name="label">Unsaved Changes</property>
+                                                    <property name="halign">start</property>
+                                                    <property name="hexpand">true</property>
+                                                    <property name="ellipsize">end</property>
+                                                    <property name="margin-start">12</property>
+                                                    <style>
+                                                      <class name="heading" />
+                                                    </style>
+                                                  </object>
+                                                </child>
+                                                <child>
+                                                  <object class="GtkButton">
+                                                    <property name="label">_Revert</property>
+                                                    <property name="use-underline">true</property>
+                                                    <!-- ista širina oba dugmeta (uniformnost, upadljivije) -->
+                                                    <property name="width-request">110</property>
+                                                    <property name="action-name">win.revert</property>
+                                                    <property name="tooltip-text">Discard all changes to tags and cover</property>
+                                                  </object>
+                                                </child>
+                                                <child>
+                                                  <object class="GtkButton">
+                                                    <property name="label">_Save</property>
+                                                    <property name="use-underline">true</property>
+                                                    <property name="width-request">110</property>
+                                                    <property name="action-name">win.save</property>
+                                                    <property name="tooltip-text">Write tags and cover to the files (Ctrl+S)</property>
+                                                    <style>
+                                                      <class name="suggested-action" />
+                                                    </style>
+                                                  </object>
+                                                </child>
+                                              </object>
+                                            </property>
+                                          </object>
+                                        </child>
                                       </object>
                                     </child>
                                   </object>
@@ -425,7 +475,7 @@
                       </object>
                     </property>
 
-                    <!-- Dno: napredak konverzije + nesačuvane izmene -->
+                    <!-- Dno: napredak konverzije (Save traka je ispod kartice numera) -->
                     <child type="bottom">
                       <object class="GtkBox">
                         <property name="orientation">vertical</property>
@@ -453,51 +503,6 @@
                                 <property name="show-text">true</property>
                               </object>
                             </child>
-                          </object>
-                        </child>
-                        <child>
-                          <object class="GtkRevealer" id="save_revealer">
-                            <property name="transition-type">slide-up</property>
-                            <property name="child">
-                              <object class="GtkBox">
-                                <property name="orientation">horizontal</property>
-                                <property name="spacing">6</property>
-                                <property name="margin-top">6</property>
-                                <property name="margin-bottom">6</property>
-                                <property name="margin-start">12</property>
-                                <property name="margin-end">6</property>
-                                <child>
-                                  <object class="GtkLabel" id="save_label">
-                                    <property name="label">Unsaved Changes</property>
-                                    <property name="halign">start</property>
-                                    <property name="hexpand">true</property>
-                                    <property name="ellipsize">end</property>
-                                    <style>
-                                      <class name="heading" />
-                                    </style>
-                                  </object>
-                                </child>
-                                <child>
-                                  <object class="GtkButton">
-                                    <property name="label">_Revert</property>
-                                    <property name="use-underline">true</property>
-                                    <property name="action-name">win.revert</property>
-                                    <property name="tooltip-text">Discard all changes to tags and cover</property>
-                                  </object>
-                                </child>
-                                <child>
-                                  <object class="GtkButton">
-                                    <property name="label">_Save</property>
-                                    <property name="use-underline">true</property>
-                                    <property name="action-name">win.save</property>
-                                    <property name="tooltip-text">Write tags and cover to the files (Ctrl+S)</property>
-                                    <style>
-                                      <class name="suggested-action" />
-                                    </style>
-                                  </object>
-                                </child>
-                              </object>
-                            </property>
                           </object>
                         </child>
                       </object>
