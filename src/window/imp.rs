@@ -20,6 +20,9 @@ pub struct LookupPanel {
     /// Lista preview redova: šta bi bilo popunjeno za svaki fajl.
     pub preview_list: gtk::ListBox,
     pub only_empty_switch: adw::SwitchRow,
+    /// Album sa više diskova: izbor diska ("All Discs", "Disc 1"…) i diskovi redom
+    /// (indeks u combo-u − 1). `None` za album sa jednim diskom.
+    pub disc_combo: Option<(adw::ComboRow, Vec<u32>)>,
 }
 
 /// Widgeti MusicBrainz dijaloga.

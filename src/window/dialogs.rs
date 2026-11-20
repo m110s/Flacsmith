@@ -353,6 +353,28 @@ impl FlacsmithWindow {
             let _ = s.save();
         });
         group.add(&only_empty_switch);
+
+        // Album sa više diskova: imena fajlova samo za izabrani disk (npr. CD1 je već
+        // sređen, CD2 iz imena) — ostali diskovi se ne diraju.
+        let discs: Vec<u32> = {
+            let mut d: Vec<u32> =
+                self.imp().session.files().iter().map(|f| f.disc_number.unwrap_or(1)).collect();
+            d.sort_unstable();
+            d.dedup();
+            d
+        };
+        let disc_combo = (discs.len() > 1).then(|| {
+            let mut labels = vec!["All Discs".to_string()];
+            labels.extend(discs.iter().map(|d| format!("Disc {d}")));
+            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+            let row = adw::ComboRow::new();
+            row.set_title("Discs");
+            row.set_subtitle("Other discs are left unchanged");
+            row.set_model(Some(&gtk::StringList::new(&labels)));
+            group.add(&row);
+            (row, discs.clone())
+        });
+
         let (page, preview_list, _, section) = framed_page(&[&group], "Preview");
         // Sažetak ispod naslova liste: koliko se menja, ili zašto ništa.
         let status_label = gtk::Label::new(None);
@@ -370,8 +392,17 @@ impl FlacsmithWindow {
             pattern_combo: pattern_combo.clone(),
             preview_list,
             only_empty_switch: only_empty_switch.clone(),
+            disc_combo: disc_combo.clone(),
         }));
         self.update_lookup_preview();
+
+        if let Some((row, _)) = &disc_combo {
+            row.connect_selected_notify(glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_| window.update_lookup_preview()
+            ));
+        }
 
         pattern_combo.connect_selected_notify(glib::clone!(
             #[weak(rename_to = window)]

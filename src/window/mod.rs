@@ -1733,7 +1733,7 @@ impl FlacsmithWindow {
         };
         let only_empty = lp.only_empty_switch.is_active();
         let pattern = lookup_selected_pattern(&lp);
-        let plans = plan_from_filenames(&imp.session.files(), &pattern, only_empty);
+        let plans = plan_from_filenames(&lookup_files(&lp, &imp.session.files()), &pattern, only_empty);
 
         while let Some(child) = lp.preview_list.first_child() {
             lp.preview_list.remove(&child);
@@ -1790,7 +1790,7 @@ impl FlacsmithWindow {
         };
         let only_empty = lp.only_empty_switch.is_active();
         let pattern = lookup_selected_pattern(&lp);
-        let plans = plan_from_filenames(&imp.session.files(), &pattern, only_empty);
+        let plans = plan_from_filenames(&lookup_files(&lp, &imp.session.files()), &pattern, only_empty);
         let changed = plans.iter().filter(|p| !p.changes.is_empty()).count();
         if changed > 0 {
             imp.session.edit(|files| {
@@ -2663,6 +2663,18 @@ fn parse_filename_tags(stem: &str) -> FilenameTagResult {
 }
 
 /// Vrati izabrani string iz combo-a paterna (ili "Auto-detect" ako nije postavljen).
+/// Numere na koje se odnosi Tags from Filenames: sve, ili samo izabrani disk.
+fn lookup_files(lp: &imp::LookupPanel, files: &[AudioFile]) -> Vec<AudioFile> {
+    let disc = lp.disc_combo.as_ref().and_then(|(row, discs)| {
+        (row.selected() as usize).checked_sub(1).and_then(|i| discs.get(i).copied())
+    });
+    files
+        .iter()
+        .filter(|f| disc.is_none_or(|d| f.disc_number.unwrap_or(1) == d))
+        .cloned()
+        .collect()
+}
+
 fn lookup_selected_pattern(lp: &imp::LookupPanel) -> String {
     lp.pattern_combo
         .selected_item()
