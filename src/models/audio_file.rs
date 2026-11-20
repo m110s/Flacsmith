@@ -311,12 +311,20 @@ impl AudioFile {
         Some(meta)
     }
 
-    /// Čita bytes prvog embedovanog cover-a iz bilo kog formata (lofty picture).
+    /// Čita bytes embedovanog omota iz bilo kog formata (lofty picture): prednost ima
+    /// "Cover (front)", pa "Other", pa prva slika. Mnogi fajlovi imaju staru sliku
+    /// tipa Other ispred omota — "prva slika" bi tada pokazala pogrešnu.
     pub fn read_embedded_cover(path: &Path) -> Option<Vec<u8>> {
         use lofty::file::TaggedFileExt;
+        use lofty::picture::PictureType;
         let tagged = lofty::read_from_path(path).ok()?;
         let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
-        let pic = tag.pictures().first()?;
+        let pics = tag.pictures();
+        let pic = pics
+            .iter()
+            .find(|p| p.pic_type() == PictureType::CoverFront)
+            .or_else(|| pics.iter().find(|p| p.pic_type() == PictureType::Other))
+            .or_else(|| pics.first())?;
         Some(pic.data().to_vec())
     }
 

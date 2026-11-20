@@ -82,6 +82,16 @@
                             </style>
                           </object>
                         </child>
+                        <!-- Originali sačuvani konverzijom (`Original/`): vidljivo samo kad
+                             postoje; dijalog pokazuje tačno šta se briše i traži potvrdu. -->
+                        <child type="end">
+                          <object class="GtkButton" id="delete_originals_button">
+                            <property name="visible">false</property>
+                            <property name="icon-name">user-trash-symbolic</property>
+                            <property name="tooltip-text">Delete Original Files…</property>
+                            <property name="action-name">win.delete-originals</property>
+                          </object>
+                        </child>
                       </object>
                     </child>
                     <!-- Tagovanje zaključano dok se format ne konvertuje (CUE, WAV, Hi-Res…) -->

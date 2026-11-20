@@ -85,6 +85,9 @@ pub struct FlacsmithWindow {
     pub content_page: TemplateChild<adw::NavigationPage>,
     #[template_child]
     pub window_title: TemplateChild<adw::WindowTitle>,
+    /// Kanta u headerbaru — vidljiva samo kad album ima `Original/` posle konverzije.
+    #[template_child]
+    pub delete_originals_button: TemplateChild<gtk::Button>,
     /// Convert… u traci akcija (istaknuto kad format traži konverziju).
     pub convert_button: gtk::Button,
     #[template_child]
@@ -161,7 +164,7 @@ pub struct FlacsmithWindow {
     /// Poruka koju treba prikazati kao toast NAKON reload-a (rename/reset potvrda).
     pub pending_toast: RefCell<Option<String>>,
 
-    /// `Original/` folder(i) nastali poslednjom in-place konverzijom (Delete Originals).
+    /// `Original/` folder(i) konverzije u toku (auto-brisanje posle nje, "Delete originals").
     pub pending_original_dirs: RefCell<Vec<std::path::PathBuf>>,
     /// Putanje nekonvertovanih (nečekiranih) fajlova koji su ostali u root-u — za opcioni reload.
     pub pending_unconverted: RefCell<Vec<std::path::PathBuf>>,

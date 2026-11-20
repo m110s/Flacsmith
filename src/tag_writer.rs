@@ -98,7 +98,10 @@ fn write_one_flac(
     }
 
     if let (Some(bytes), Some(mime)) = (cover, cover_mime) {
+        // Novi omot zamenjuje i sliku tipa "Other" — mnogi fajlovi drže stari omot
+        // kao Other, pa bi ga plejeri (i prikaz) i dalje videli prvog.
         tag.remove_picture_type(metaflac::block::PictureType::CoverFront);
+        tag.remove_picture_type(metaflac::block::PictureType::Other);
         tag.add_picture(mime, metaflac::block::PictureType::CoverFront, bytes.clone());
     }
 
@@ -192,6 +195,7 @@ fn write_one_lofty(
 
     if let (Some(bytes), Some(mime)) = (cover, cover_mime) {
         tag.remove_picture_type(PictureType::CoverFront);
+        tag.remove_picture_type(PictureType::Other);
         let mime = if mime == "image/png" {
             MimeType::Png
         } else {
@@ -223,5 +227,41 @@ fn detect_image_mime(data: &[u8]) -> &'static str {
         "image/png"
     } else {
         "image/jpeg"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    /// Fajl sa starim omotom tipa "Other" (čest slučaj): Save novog omota mora
+    /// zameniti sliku koju prikaz čita, inače se posle Save vraća stari omot.
+    #[test]
+    fn new_cover_replaces_old_other_picture() {
+        let ok = |c: &mut Command| c.output().map(|o| o.status.success()).unwrap_or(false);
+        let dir = std::env::temp_dir().join(format!("flacsmith-cover-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let flac = dir.join("01.flac");
+        let old = dir.join("old.png");
+        let new = dir.join("new.jpg");
+        if !ok(Command::new("ffmpeg").args(["-v", "quiet", "-y", "-f", "lavfi", "-i"])
+            .arg("anullsrc=r=44100:cl=stereo").args(["-t", "0.1"]).arg(&flac))
+            || !ok(Command::new("ffmpeg").args(["-v", "quiet", "-y", "-f", "lavfi", "-i", "color=red:s=8x8", "-frames:v", "1"]).arg(&old))
+            || !ok(Command::new("ffmpeg").args(["-v", "quiet", "-y", "-f", "lavfi", "-i", "color=blue:s=8x8", "-frames:v", "1"]).arg(&new))
+            || !ok(Command::new("metaflac").arg(format!("--import-picture-from=0||||{}", old.display())).arg(&flac))
+        {
+            eprintln!("ffmpeg/metaflac nisu dostupni — test preskočen");
+            return;
+        }
+        let new_bytes = std::fs::read(&new).unwrap();
+        let files = AudioFile::collect_from_path(flac.clone());
+        assert_eq!(files.len(), 1);
+        write_album_tags(files, Some(new_bytes.clone()), false, vec![]).unwrap();
+
+        assert_eq!(AudioFile::read_embedded_cover(&flac), Some(new_bytes));
+        let tag = metaflac::Tag::read_from_path(&flac).unwrap();
+        assert_eq!(tag.pictures().count(), 1, "stari Other omot mora biti uklonjen");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
