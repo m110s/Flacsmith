@@ -28,7 +28,7 @@ impl AudioConverter {
         //  - FLAC/MP3: cover kao drugi ulazni stream + attached_pic
         //  - Opus: ffmpeg ne podržava attached_pic u Ogg/Opus mukseru, pa cover
         //    upisujemo kao METADATA_BLOCK_PICTURE (base64 FLAC picture blok) komentar
-        let is_opus = matches!(profile, ConversionProfile::HighQualityOpus);
+        let is_opus = matches!(profile, ConversionProfile::Opus(_));
         let embed_cover_stream = cover_path.is_some() && !is_opus;
         let opus_cover_b64 = if cover_path.is_some() && is_opus {
             cover_path
@@ -71,17 +71,16 @@ impl AudioConverter {
                 cmd.arg("-sample_fmt").arg("s16");
                 cmd.arg("-compression_level").arg("8"); // Max FLAC compression
             }
-            ConversionProfile::StandardMp3 => {
-                // MP3: 320 kbps CBR
+            ConversionProfile::Mp3(kbps) => {
+                // MP3: CBR izabranog bitrate-a
                 cmd.arg("-codec:a").arg("libmp3lame");
-                cmd.arg("-b:a").arg("320k");
-                cmd.arg("-q:a").arg("0"); // Highest quality
+                cmd.arg("-b:a").arg(format!("{kbps}k"));
                 cmd.arg("-id3v2_version").arg("3");
             }
-            ConversionProfile::HighQualityOpus => {
-                // Opus: 512 kbps (near-lossless)
+            ConversionProfile::Opus(kbps) => {
+                // Opus: VBR sa ciljnim bitrate-om
                 cmd.arg("-codec:a").arg("libopus");
-                cmd.arg("-b:a").arg("512k");
+                cmd.arg("-b:a").arg(format!("{kbps}k"));
                 cmd.arg("-vbr").arg("on");
                 cmd.arg("-compression_level").arg("10"); // Max quality
             }
@@ -89,7 +88,7 @@ impl AudioConverter {
 
         // Redni broj + ukupno: MP3 koristi kombinovan "N/Ukupno" (ID3 TRCK),
         // FLAC/Opus zaseban TRACKNUMBER + TRACKTOTAL (vorbis konvencija).
-        let is_mp3 = matches!(profile, ConversionProfile::StandardMp3);
+        let is_mp3 = matches!(profile, ConversionProfile::Mp3(_));
         let add_track = |cmd: &mut Command, num: u32, total: Option<u32>| match total {
             Some(t) if is_mp3 => {
                 cmd.arg("-metadata").arg(format!("track={}/{}", num, t));

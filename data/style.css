@@ -181,3 +181,10 @@ listview.file-browser > row:selected:focus-visible {
     color: @error_color;
     background-color: alpha(@error_color, 0.12);
 }
+
+/* Grupa samo sa naslovom (bez opisa): Adw joj daje min-height 34px (mesto za dugme
+   uz naslov), pa je prvi red niži nego u grupi sa opisom. Isti razmak u svim dijalozima. */
+preferencesgroup > box > box.header.single-line {
+    min-height: 0;
+    margin-bottom: 6px;
+}

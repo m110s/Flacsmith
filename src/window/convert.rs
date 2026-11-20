@@ -1,6 +1,8 @@
-//! Convert… dijalog: format (profil), izbor numera, procena izlaza, brisanje originala.
+//! Convert… dijalog: format + kvalitet (jedan red), izbor numera, procena izlaza,
+//! brisanje originala. Format u kome je ceo album već — ne nudi se.
 
 use super::{format_file_size, FlacsmithWindow};
+use crate::models::conversion_profile::FORMATS;
 use crate::models::{AudioFile, ConversionProfile};
 use crate::settings::AppSettings;
 use gtk::glib;
@@ -11,17 +13,22 @@ use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-const PROFILES: [ConversionProfile; 3] = [
-    ConversionProfile::CdQualityFlac,
-    ConversionProfile::StandardMp3,
-    ConversionProfile::HighQualityOpus,
-];
+/// Formati koje ima smisla ponuditi: bar jedna numera nije već u tom formatu.
+fn offered_formats(files: &[AudioFile]) -> Vec<ConversionProfile> {
+    FORMATS
+        .iter()
+        .copied()
+        .filter(|p| files.iter().any(|f| !p.already_in(f)))
+        .collect()
+}
 
-fn profile_title(p: ConversionProfile) -> &'static str {
-    match p {
-        ConversionProfile::CdQualityFlac => "CD Quality FLAC",
-        ConversionProfile::StandardMp3 => "MP3",
-        ConversionProfile::HighQualityOpus => "Opus",
+/// Početni izbor: poslednji korišćen profil ako je ponuđen, inače prvi ponuđen
+/// format (FLAC → Opus → MP3) u podrazumevanom kvalitetu.
+fn initial_profile(last: ConversionProfile, offered: &[ConversionProfile]) -> ConversionProfile {
+    if offered.iter().any(|p| p.same_format(&last)) {
+        last
+    } else {
+        offered.first().copied().unwrap_or_default()
     }
 }
 
@@ -43,8 +50,9 @@ fn estimate_output(f: &AudioFile, profile: ConversionProfile) -> u64 {
             };
             (raw_cd * ratio) as u64
         }
-        ConversionProfile::StandardMp3 => (secs * 40_000.0) as u64, // 320 kbps
-        ConversionProfile::HighQualityOpus => (secs * 64_000.0) as u64, // 512 kbps
+        ConversionProfile::Mp3(kbps) | ConversionProfile::Opus(kbps) => {
+            (secs * kbps as f64 * 1000.0 / 8.0) as u64
+        }
     }
 }
 
@@ -55,7 +63,8 @@ impl FlacsmithWindow {
         if files.is_empty() {
             return;
         }
-        let profile = Rc::new(Cell::new(*imp.selected_profile.borrow()));
+        let offered = offered_formats(&files);
+        let profile = Rc::new(Cell::new(initial_profile(*imp.selected_profile.borrow(), &offered)));
 
         let dialog = adw::Dialog::new();
         dialog.set_title("Convert");
@@ -76,77 +85,25 @@ impl FlacsmithWindow {
 
         let page = adw::PreferencesPage::new();
 
-        // ── Format ──
-        let format_group = adw::PreferencesGroup::new();
-        format_group.set_title("Format");
-        let mut group_leader: Option<gtk::CheckButton> = None;
-        let mut profile_checks = Vec::new();
-        for p in PROFILES {
-            let row = adw::ActionRow::new();
-            row.set_title(profile_title(p));
-            row.set_subtitle(p.description());
-            let check = gtk::CheckButton::new();
-            check.set_valign(gtk::Align::Center);
-            if let Some(leader) = &group_leader {
-                check.set_group(Some(leader));
-            } else {
-                group_leader = Some(check.clone());
-            }
-            check.set_active(p == profile.get());
-            row.add_prefix(&check);
-            row.set_activatable_widget(Some(&check));
-            format_group.add(&row);
-            profile_checks.push((check, p));
-        }
-        page.add(&format_group);
-
-        // ── Numere ──
-        let tracks_group = adw::PreferencesGroup::new();
-        tracks_group.set_title("Tracks");
-        let toggle_all = gtk::Button::with_label("Select None");
-        toggle_all.add_css_class("flat");
-        toggle_all.set_valign(gtk::Align::Center);
-        tracks_group.set_header_suffix(Some(&toggle_all));
-
-        // Podrazumevano: numere koje traže konverziju; ako ih nema — sve.
-        let reason = |f: &AudioFile| imp.session.conversion_reason(f);
-        let any_needs = files.iter().any(|f| reason(f).is_some());
-        let checks: Rc<RefCell<Vec<(gtk::CheckButton, AudioFile)>>> = Rc::default();
-        for f in &files {
-            let row = adw::ActionRow::new();
-            let num = f.cue_track.as_ref().map(|t| t.number).or(f.track_number);
-            let title = f
-                .cue_track
-                .as_ref()
-                .map(|t| t.title.clone())
-                .or_else(|| f.title.clone())
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| f.filename.clone());
-            row.set_title(&glib::markup_escape_text(&match num {
-                Some(n) => format!("{n:02}  {title}"),
-                None => title,
-            }));
-            let mut sub = format!("{} {}", f.codec, f.quality_string());
-            if reason(f).is_some() {
-                sub.push_str(" · needs conversion");
-            }
-            row.set_subtitle(&glib::markup_escape_text(&sub));
-            let check = gtk::CheckButton::new();
-            check.set_valign(gtk::Align::Center);
-            check.set_active(!any_needs || reason(f).is_some());
-            row.add_prefix(&check);
-            row.set_activatable_widget(Some(&check));
-            tracks_group.add(&row);
-            checks.borrow_mut().push((check, f.clone()));
-        }
-        page.add(&tracks_group);
-
-        // ── Izlaz ──
+        // ── Izlaz: format + kvalitet u jednom redu, procena, brisanje originala ──
         let out_group = adw::PreferencesGroup::new();
         out_group.set_title("Output");
         out_group.set_description(Some(
             "Converted files are written to the album folder; the originals are moved to an “Original” folder next to them.",
         ));
+        let format_row = adw::ActionRow::new();
+        format_row.set_title("Format");
+        let names: Vec<&str> = offered.iter().map(|p| p.format_name()).collect();
+        let format_dd = gtk::DropDown::from_strings(&names);
+        format_dd.set_valign(gtk::Align::Center);
+        format_dd.set_tooltip_text(Some("Format"));
+        let quality_dd = gtk::DropDown::from_strings(&[]);
+        quality_dd.set_valign(gtk::Align::Center);
+        quality_dd.set_tooltip_text(Some("Quality"));
+        format_row.add_suffix(&format_dd);
+        format_row.add_suffix(&quality_dd);
+        out_group.add(&format_row);
+
         let size_row = adw::ActionRow::new();
         size_row.set_title("Estimated Size");
         size_row.add_css_class("property");
@@ -162,6 +119,51 @@ impl FlacsmithWindow {
         });
         out_group.add(&delete_row);
         page.add(&out_group);
+
+        // ── Numere ──
+        let tracks_group = adw::PreferencesGroup::new();
+        tracks_group.set_title("Tracks");
+        let toggle_all = gtk::Button::with_label("Select None");
+        toggle_all.add_css_class("flat");
+        toggle_all.set_valign(gtk::Align::Center);
+        tracks_group.set_header_suffix(Some(&toggle_all));
+
+        struct TrackCheck {
+            check: gtk::CheckButton,
+            row: adw::ActionRow,
+            /// Podnaslov bez oznake "already …" (kodek, kvalitet, needs conversion).
+            base: String,
+            needs: bool,
+            file: AudioFile,
+        }
+        let checks: Rc<RefCell<Vec<TrackCheck>>> = Rc::default();
+        for f in &files {
+            let row = adw::ActionRow::new();
+            let num = f.cue_track.as_ref().map(|t| t.number).or(f.track_number);
+            let title = f
+                .cue_track
+                .as_ref()
+                .map(|t| t.title.clone())
+                .or_else(|| f.title.clone())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| f.filename.clone());
+            row.set_title(&glib::markup_escape_text(&match num {
+                Some(n) => format!("{n:02}  {title}"),
+                None => title,
+            }));
+            let needs = imp.session.conversion_reason(f).is_some();
+            let mut base = format!("{} {}", f.codec, f.quality_string());
+            if needs {
+                base.push_str(" · needs conversion");
+            }
+            let check = gtk::CheckButton::new();
+            check.set_valign(gtk::Align::Center);
+            row.add_prefix(&check);
+            row.set_activatable_widget(Some(&check));
+            tracks_group.add(&row);
+            checks.borrow_mut().push(TrackCheck { check, row, base, needs, file: f.clone() });
+        }
+        page.add(&tracks_group);
 
         toolbar.set_content(Some(&page));
         dialog.set_child(Some(&toolbar));
@@ -181,7 +183,8 @@ impl FlacsmithWindow {
             move || {
                 let checks = checks.borrow();
                 let chosen: Vec<&AudioFile> =
-                    checks.iter().filter(|(c, _)| c.is_active()).map(|(_, f)| f).collect();
+                    checks.iter().filter(|t| t.check.is_active()).map(|t| &t.file).collect();
+                let eligible = checks.iter().filter(|t| t.check.is_sensitive()).count();
                 let n = chosen.len();
                 // CUE numera: file_size je procena srazmerna trajanju.
                 let input: u64 = chosen.iter().map(|f| f.file_size).sum();
@@ -208,32 +211,118 @@ impl FlacsmithWindow {
                     ));
                 }
                 convert.set_sensitive(n > 0);
-                toggle_all.set_label(if n == checks.len() { "Select None" } else { "Select All" });
+                toggle_all.set_sensitive(eligible > 0);
+                toggle_all.set_label(if n == eligible { "Select None" } else { "Select All" });
             }
         ));
-        refresh();
-        for (c, _) in checks.borrow().iter() {
-            let refresh = refresh.clone();
-            c.connect_toggled(move |_| refresh());
-        }
-        for (check, p) in profile_checks {
-            let refresh = refresh.clone();
-            let profile = profile.clone();
-            check.connect_toggled(move |c| {
-                if c.is_active() {
+
+        // Promena formata: numere koje su već u njemu se isključuju (konverzija u
+        // isto), ostale dobijaju podrazumevani izbor — one koje traže konverziju,
+        // a ako takvih nema, sve.
+        let apply_format = Rc::new(glib::clone!(
+            #[strong]
+            checks,
+            #[strong]
+            profile,
+            #[strong]
+            refresh,
+            #[weak]
+            format_row,
+            move || {
+                let p = profile.get();
+                format_row.set_subtitle(p.format_hint());
+                let checks = checks.borrow();
+                let any_needs = checks.iter().any(|t| t.needs && !p.already_in(&t.file));
+                for t in checks.iter() {
+                    let already = p.already_in(&t.file);
+                    t.check.set_sensitive(!already);
+                    t.check.set_active(!already && (!any_needs || t.needs));
+                    if already {
+                        t.row.set_subtitle(&glib::markup_escape_text(&format!(
+                            "{} · already {}",
+                            t.base,
+                            p.format_name()
+                        )));
+                    } else {
+                        t.row.set_subtitle(&glib::markup_escape_text(&t.base));
+                    }
+                }
+                drop(checks);
+                refresh();
+            }
+        ));
+
+        // Padajući meni kvaliteta prati format (FLAC ima samo jedan kvalitet).
+        let syncing = Rc::new(Cell::new(false));
+        let fill_quality = glib::clone!(
+            #[strong]
+            profile,
+            #[strong]
+            syncing,
+            #[weak]
+            quality_dd,
+            move || {
+                let p = profile.get();
+                let qualities = p.qualities();
+                let labels: Vec<String> = qualities.iter().map(|q| q.quality_name()).collect();
+                let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+                syncing.set(true);
+                quality_dd.set_model(Some(&gtk::StringList::new(&labels)));
+                let idx = qualities.iter().position(|q| *q == p).unwrap_or(0);
+                quality_dd.set_selected(idx as u32);
+                quality_dd.set_sensitive(qualities.len() > 1);
+                syncing.set(false);
+            }
+        );
+
+        let start_idx = offered.iter().position(|p| p.same_format(&profile.get())).unwrap_or(0);
+        format_dd.set_selected(start_idx as u32);
+        fill_quality();
+        apply_format();
+
+        format_dd.connect_selected_notify(glib::clone!(
+            #[strong]
+            profile,
+            #[strong]
+            apply_format,
+            move |dd| {
+                let Some(p) = offered.get(dd.selected() as usize).copied() else { return };
+                if !p.same_format(&profile.get()) {
                     profile.set(p);
+                    fill_quality();
+                    apply_format();
+                }
+            }
+        ));
+        quality_dd.connect_selected_notify(glib::clone!(
+            #[strong]
+            profile,
+            #[strong]
+            refresh,
+            move |dd| {
+                if syncing.get() {
+                    return;
+                }
+                if let Some(q) = profile.get().qualities().get(dd.selected() as usize) {
+                    profile.set(*q);
                     refresh();
                 }
-            });
+            }
+        ));
+
+        for t in checks.borrow().iter() {
+            let refresh = refresh.clone();
+            t.check.connect_toggled(move |_| refresh());
         }
         toggle_all.connect_clicked(glib::clone!(
             #[strong]
             checks,
             move |_| {
                 let checks = checks.borrow();
-                let all = checks.iter().all(|(c, _)| c.is_active());
-                for (c, _) in checks.iter() {
-                    c.set_active(!all);
+                let eligible = || checks.iter().filter(|t| t.check.is_sensitive());
+                let all = eligible().all(|t| t.check.is_active());
+                for t in eligible() {
+                    t.check.set_active(!all);
                 }
             }
         ));
@@ -258,8 +347,8 @@ impl FlacsmithWindow {
                 let chosen: Vec<AudioFile> = checks
                     .borrow()
                     .iter()
-                    .filter(|(c, _)| c.is_active())
-                    .map(|(_, f)| f.clone())
+                    .filter(|t| t.check.is_active())
+                    .map(|t| t.file.clone())
                     .collect();
                 dialog.close();
                 window.start_conversion(chosen, profile.get());
