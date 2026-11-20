@@ -8,7 +8,6 @@ use std::rc::Rc;
 pub struct PreferencesWindow {
     pub dialog: adw::PreferencesDialog,
     delete_originals_switch: adw::SwitchRow,
-    keep_unconverted_switch: adw::SwitchRow,
     require_hires_switch: adw::SwitchRow,
     thread_count_spin: adw::SpinRow,
     color_scheme: Rc<Cell<ColorScheme>>,
@@ -71,17 +70,10 @@ impl PreferencesWindow {
         delete_originals_switch.set_title("Delete originals after conversion");
         delete_originals_switch.set_subtitle(
             "Automatically remove the Original folder after a successful conversion \
-             (otherwise you're offered to delete it when the conversion finishes)",
+             (otherwise delete it later with the button in the header bar)",
         );
         delete_originals_switch.set_active(settings.delete_originals);
         processing_group.add(&delete_originals_switch);
-
-        let keep_unconverted_switch = adw::SwitchRow::new();
-        keep_unconverted_switch.set_title("Keep non-converted files in list");
-        keep_unconverted_switch
-            .set_subtitle("After conversion, also reload files you didn't convert");
-        keep_unconverted_switch.set_active(settings.keep_unconverted_in_list);
-        processing_group.add(&keep_unconverted_switch);
 
         page.add(&processing_group);
 
@@ -145,7 +137,6 @@ impl PreferencesWindow {
         Self {
             dialog,
             delete_originals_switch,
-            keep_unconverted_switch,
             require_hires_switch,
             thread_count_spin,
             color_scheme,
@@ -162,7 +153,6 @@ impl PreferencesWindow {
         // (npr. dimenzije prozora).
         let mut settings = AppSettings::load();
         settings.delete_originals = self.delete_originals_switch.is_active();
-        settings.keep_unconverted_in_list = self.keep_unconverted_switch.is_active();
         settings.require_hires_conversion = self.require_hires_switch.is_active();
         settings.thread_count = self.thread_count_spin.value() as u32;
         settings.color_scheme = self.color_scheme.get();

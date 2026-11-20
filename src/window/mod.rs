@@ -457,6 +457,13 @@ impl FlacsmithWindow {
             return;
         }
 
+        // Posle konverzije dela albuma: izabran omot ostaje nesačuvana izmena.
+        if let Some(cover) = imp.pending_cover.take() {
+            if cover.exists() {
+                imp.session.set_cover(cover);
+            }
+        }
+
         // Odložena potvrda (rename/reset) — prikaži je posle "Reading…" toasta reload-a.
         if let Some(msg) = imp.pending_toast.borrow_mut().take() {
             let toast = adw::Toast::new(&msg);
@@ -608,7 +615,8 @@ impl FlacsmithWindow {
             }
         }
 
-        // Putanje nekonvertovanih (nečekiranih) fajlova — za opcioni reload (pre move-a).
+        // Putanje nekonvertovanih fajlova (nečekirani / već u formatu) — vraćaju se u
+        // listu posle konverzije: album ostaje ceo (npr. CD1 već FLAC, konvertuje se CD2).
         let selected_ids: HashSet<u64> = selected.iter().map(|f| f.id).collect();
         let unconverted: Vec<PathBuf> = imp
             .session
@@ -734,17 +742,24 @@ impl FlacsmithWindow {
                                 }
                             }
 
-                            // Auto-reload konvertovanih (+ opciono nekonvertovanih).
+                            // Album posle konverzije: konvertovane numere + one koje nisu
+                            // konvertovane (album ostaje ceo).
+                            let unconverted: Vec<PathBuf> = imp
+                                .pending_unconverted
+                                .take()
+                                .into_iter()
+                                .filter(|p| p.exists())
+                                .collect();
                             if success_count > 0 {
                                 let mut reload = engine.get_successful_output_paths();
-                                if settings.keep_unconverted_in_list {
-                                    for p in imp.pending_unconverted.borrow().iter() {
-                                        if p.exists() {
-                                            reload.push(p.clone());
-                                        }
+                                // Izabran omot je ugrađen samo u konvertovane — ostaje
+                                // nesačuvana izmena da ga Save upiše i u ostale.
+                                if !unconverted.is_empty() {
+                                    if let CoverSource::Staged(p) = imp.session.cover() {
+                                        imp.pending_cover.replace(Some(p));
                                     }
                                 }
-                                imp.pending_unconverted.borrow_mut().clear();
+                                reload.extend(unconverted);
                                 window.reload_after_conversion(reload);
                             }
 

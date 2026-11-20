@@ -166,8 +166,10 @@ pub struct FlacsmithWindow {
 
     /// `Original/` folder(i) konverzije u toku (auto-brisanje posle nje, "Delete originals").
     pub pending_original_dirs: RefCell<Vec<std::path::PathBuf>>,
-    /// Putanje nekonvertovanih (nečekiranih) fajlova koji su ostali u root-u — za opcioni reload.
+    /// Putanje nekonvertovanih fajlova (ostaju u albumu posle konverzije).
     pub pending_unconverted: RefCell<Vec<std::path::PathBuf>>,
+    /// Izabran omot koji posle reload-a (konverzija dela albuma) ostaje nesačuvana izmena.
+    pub pending_cover: RefCell<Option<std::path::PathBuf>>,
     /// FileMonitor-i na roditeljskim folderima učitanih fajlova — uklanjaju redove
     /// kad fajl nestane sa diska (i vraćaju na empty ekran kad svi nestanu).
     pub dir_monitors: RefCell<Vec<gtk::gio::FileMonitor>>,

@@ -219,6 +219,9 @@ impl AudioConverter {
             if let ConversionProfile::CdQualityFlac = profile {
                 cmd.arg("-disposition:v").arg("attached_pic");
             }
+            // Tip slike: bez ovoga ffmpeg upisuje "Other" (FLAC PICTURE / ID3 APIC), pa
+            // plejeri i prikaz omota ne vide sliku kao omot albuma.
+            cmd.arg("-metadata:s:v").arg("comment=Cover (front)");
         } else {
             // Bez cover stream-a (Opus ili bez cover-a): samo audio stream
             cmd.arg("-map").arg("0:a");

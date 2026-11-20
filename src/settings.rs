@@ -136,10 +136,6 @@ pub struct AppSettings {
     /// Online Lookup: popuni i naslove numera po broju (pamti poslednje stanje slidera).
     #[serde(default = "default_true")]
     pub mb_set_track_titles: bool,
-    /// Posle in-place konverzije zadrži i nekonvertovane (nečekirane) fajlove u listi.
-    /// Podrazumevano se učitavaju samo konvertovani fajlovi.
-    #[serde(default)]
-    pub keep_unconverted_in_list: bool,
     /// Poslednji folder u Files tabu (čuva se pri zatvaranju prozora).
     #[serde(default)]
     pub browser_path: Option<String>,
@@ -162,7 +158,6 @@ impl Default for AppSettings {
             mb_only_fill_empty: true,
             mb_set_track_titles: true,
             names_only_fill_empty: true,
-            keep_unconverted_in_list: false,
             browser_path: None,
             require_hires_conversion: true,
         }
