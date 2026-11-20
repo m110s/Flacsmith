@@ -3007,6 +3007,23 @@ mod name_plan_tests {
     }
 
     #[test]
+    fn disc_from_folder_survives_tags_from_filenames() {
+        // Fajl bez tagova u CD2/ (disk 2 iz foldera), ime bez broja diska:
+        // Tags from Filenames popuni broj numere i naslov, a disk ne dira.
+        let mut f = track("01 Prica o Vasi Ladackom.flac", 1, None);
+        f.track_number = None;
+        f.disc_number = Some(2);
+        f.disc_total = Some(2);
+        for only_empty in [true, false] {
+            let plan = &plan_from_filenames(std::slice::from_ref(&f), "Auto-detect", only_empty)[0];
+            assert_eq!(plan.set.track_number, Some(1));
+            assert_eq!(plan.set.title.as_deref(), Some("Prica o Vasi Ladackom"));
+            assert_eq!(plan.set.disc_number, None, "disk ostaje iz foldera");
+            assert!(!plan.changes.iter().any(|c| c.contains("disc")));
+        }
+    }
+
+    #[test]
     fn wrong_titles_are_kept_with_only_empty_and_replaced_without() {
         let files = vec![
             track("01 - Total Eclipse of the Heart.flac", 1, Some("It's a Heartache")),
