@@ -949,8 +949,8 @@ impl FlacsmithWindow {
         scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
         scroll.set_propagate_natural_height(true);
         scroll.set_max_content_height(380);
-        // Širi dijalog (AlertDialog je inače ~370 px): imena fajlova staju u red.
-        scroll.set_size_request(520, -1);
+        // Širi dijalog (AlertDialog je inače ~370 px) — sredina između uskog i širokog.
+        scroll.set_size_request(420, -1);
         scroll.set_child(Some(&list));
         dialog.set_extra_child(Some(&scroll));
 

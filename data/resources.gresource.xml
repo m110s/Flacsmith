@@ -4,5 +4,8 @@
     <file compressed="true" preprocess="xml-stripblanks">ui/window.ui</file>
     <file>style.css</file>
     <file>cover-placeholder.png</file>
+    <!-- Sopstvene ikone (ime koje nijedna tema nema → tema ih ne zamenjuje).
+         GTK ih nalazi sam: resource-base-path aplikacije + /icons. -->
+    <file preprocess="xml-stripblanks">icons/scalable/actions/flacsmith-delete-originals-symbolic.svg</file>
   </gresource>
 </gresources>
