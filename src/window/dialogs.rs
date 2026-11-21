@@ -69,6 +69,33 @@ pub(super) fn framed_page(
 }
 
 impl FlacsmithWindow {
+    /// Red za izbor dela albuma (All / album / disk — `album_parts::parts`) u grupi
+    /// dijaloga; `None` kad je album jedan deo (red se ne prikazuje).
+    pub(super) fn part_combo_row(
+        &self,
+        group: &adw::PreferencesGroup,
+        with_discs: bool,
+        title: &str,
+    ) -> Option<(adw::ComboRow, Vec<crate::models::album_parts::Part>)> {
+        use crate::models::album_parts::{parts, Part};
+        let parts = parts(&self.imp().session.files(), with_discs);
+        if parts.is_empty() {
+            return None;
+        }
+        let all = if parts.iter().any(|p| matches!(p, Part::Album(_))) { "All Albums" } else { "All Discs" };
+        let labels: Vec<String> = parts
+            .iter()
+            .map(|p| if *p == Part::All { all.to_string() } else { p.label() })
+            .collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let row = adw::ComboRow::new();
+        row.set_title(title);
+        row.set_subtitle("The rest of the list is left unchanged");
+        row.set_model(Some(&gtk::StringList::new(&labels)));
+        group.add(&row);
+        Some((row, parts))
+    }
+
     /// Jedinstvena veličina svih dijaloga: širina 640, visina prati visinu prozora
     /// (kao AdwPreferencesDialog) — Adw ga dodatno smanji ako prozor nije dovoljan.
     pub(super) fn dialog_size(&self) -> (i32, i32) {
@@ -122,6 +149,8 @@ impl FlacsmithWindow {
 
         let album_group = adw::PreferencesGroup::new();
         album_group.set_title("Album");
+        // Više albuma u listi (npr. "priča prva" / "priča druga"): uređuje se jedan.
+        let part_combo = self.part_combo_row(&album_group, false, "Apply To");
         let entry = |title: &str, digits: bool| {
             let row = adw::EntryRow::new();
             row.set_title(title);
@@ -178,8 +207,17 @@ impl FlacsmithWindow {
             va_switch: va_switch.clone(),
             clean_tags_switch,
             tracks_list,
+            part_combo: part_combo.clone(),
         };
         self.imp().editor.replace(Some(editor.clone()));
+        if let Some((row, _)) = &part_combo {
+            let ed = editor.clone();
+            row.connect_selected_notify(glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_| window.populate_editor(&ed)
+            ));
+        }
         self.populate_editor(&editor);
 
         va_switch.connect_active_notify(glib::clone!(
@@ -354,26 +392,9 @@ impl FlacsmithWindow {
         });
         group.add(&only_empty_switch);
 
-        // Album sa više diskova: imena fajlova samo za izabrani disk (npr. CD1 je već
-        // sređen, CD2 iz imena) — ostali diskovi se ne diraju.
-        let discs: Vec<u32> = {
-            let mut d: Vec<u32> =
-                self.imp().session.files().iter().map(|f| f.disc_number.unwrap_or(1)).collect();
-            d.sort_unstable();
-            d.dedup();
-            d
-        };
-        let disc_combo = (discs.len() > 1).then(|| {
-            let mut labels = vec!["All Discs".to_string()];
-            labels.extend(discs.iter().map(|d| format!("Disc {d}")));
-            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-            let row = adw::ComboRow::new();
-            row.set_title("Discs");
-            row.set_subtitle("Other discs are left unchanged");
-            row.set_model(Some(&gtk::StringList::new(&labels)));
-            group.add(&row);
-            (row, discs.clone())
-        });
+        // Više albuma / diskova: imena fajlova samo za izabrani deo (npr. CD1 je već
+        // sređen, CD2 iz imena) — ostali se ne diraju.
+        let disc_combo = self.part_combo_row(&group, true, "Apply To");
 
         let (page, preview_list, _, section) = framed_page(&[&group], "Preview");
         // Sažetak ispod naslova liste: koliko se menja, ili zašto ništa.
@@ -392,7 +413,7 @@ impl FlacsmithWindow {
             pattern_combo: pattern_combo.clone(),
             preview_list,
             only_empty_switch: only_empty_switch.clone(),
-            disc_combo: disc_combo.clone(),
+            part_combo: disc_combo.clone(),
         }));
         self.update_lookup_preview();
 
@@ -458,6 +479,8 @@ impl FlacsmithWindow {
         titles_switch.set_title("Set Track Titles");
         titles_switch.set_subtitle("Match titles by track number");
         titles_switch.set_active(settings.mb_set_track_titles);
+        // Više albuma / diskova: izdanje ide na jedan deo (bira se i sam, po naslovima).
+        let part_combo = self.part_combo_row(&opts_group, true, "Apply To");
         opts_group.add(&only_empty_switch);
         opts_group.add(&titles_switch);
         only_empty_switch.connect_active_notify(|sw| {
@@ -477,22 +500,6 @@ impl FlacsmithWindow {
         ours.set_use_markup(false);
         ours.add_css_class("property");
         ours.set_title("Your Album");
-        {
-            let files = self.imp().session.files();
-            let first = &files[0];
-            let nonempty = |o: &Option<String>| o.clone().filter(|s| !s.trim().is_empty());
-            let mut sub: Vec<String> = Vec::new();
-            sub.push(nonempty(&first.album).unwrap_or_else(|| "Unknown Album".into()));
-            sub.extend(nonempty(&first.album_artist).or_else(|| nonempty(&first.artist)));
-            sub.extend(nonempty(&first.year));
-            sub.push(format!("{} tracks", files.len()));
-            let discs: std::collections::BTreeSet<u32> =
-                files.iter().map(|f| f.disc_number.unwrap_or(1)).collect();
-            if discs.len() > 1 {
-                sub.push(format!("{} discs", discs.len()));
-            }
-            ours.set_subtitle(&sub.join(" · "));
-        }
         search_group.add(&ours);
 
         // Izdanja: okvir sa unutrašnjim skrolom; status ispod naslova.
@@ -523,8 +530,17 @@ impl FlacsmithWindow {
             only_empty_switch,
             titles_switch,
             apply_btn: apply_btn.clone(),
+            ours_row: ours,
+            part_combo: part_combo.clone(),
         }));
         self.mb_prefill();
+        if let Some((row, _)) = &part_combo {
+            row.connect_selected_notify(glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_| window.mb_part_changed()
+            ));
+        }
 
         search_btn.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]

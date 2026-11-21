@@ -7,8 +7,13 @@
 //! 3. ista oznaka u imenu `.cue` fajla.
 //!
 //! Ako redosled ne može da se odredi → `Ambiguous` sa predlogom (po imenu fajla), a
-//! korisnik bira redosled (dijalog u `window/files.rs`). Kad se diskovi razlikuju samo
-//! po oznaci, naziv albuma postaje zajednički deo ("Novogodišnji koncert").
+//! korisnik bira redosled (dijalog u `window/files.rs`).
+//!
+//! **Diskovi ili posebni albumi** (odluka korisnika 2026-11-21): nazivi isti ili se
+//! razlikuju SAMO po oznaci diska ("Album CD1" / "Album CD2", "Disc 2") → jedan album
+//! sa više diskova (zajednički naziv, `CD1/`, `CD2/` pri konverziji). Nazivi se
+//! razlikuju po još nečemu ("…, priča prva" / "… priča druga" — MusicBrainz ih vodi
+//! kao dva izdanja) → **posebni albumi**: svaki zadržava svoj naziv, bez broja diska.
 
 use super::AudioFile;
 use std::collections::BTreeMap;
@@ -19,6 +24,8 @@ use std::path::PathBuf;
 pub enum CueDiscs {
     /// Nije album od više CUE image-a (ili diskovi već imaju različite brojeve).
     NotMultiCue,
+    /// CUE-ovi su posebni albumi (različiti nazivi) — ništa se ne menja; broj albuma.
+    SeparateAlbums(usize),
     /// Brojevi diska su dodeljeni.
     Assigned,
     /// Ne zna se redosled: predlog (CUE putanje redom po imenu fajla) — dodeli ga
@@ -68,6 +75,16 @@ pub fn assign_cue_discs(files: &mut [AudioFile]) -> CueDiscs {
         .iter()
         .map(|c| files[groups[c][0]].album.clone().unwrap_or_default())
         .collect();
+    // Nazivi se razlikuju po nečemu osim oznake diska → posebni albumi. Isti nazivi su
+    // uvek jedan album (disk iz imena fajla ili od korisnika).
+    let same = titles.iter().all(|t| t.trim().eq_ignore_ascii_case(titles[0].trim()));
+    if !same
+        && !differing_parts_in_context(&titles)
+            .iter()
+            .all(|(before, part)| only_disc_marker(part, ends_with_disc_word(before)))
+    {
+        return CueDiscs::SeparateAlbums(cues.len());
+    }
     let stems: Vec<String> = cues
         .iter()
         .map(|c| c.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default())
@@ -141,6 +158,39 @@ pub fn disc_infos(files: &[AudioFile], order: &[PathBuf]) -> Vec<DiscInfo> {
         .collect()
 }
 
+const DISC: [&str; 5] = ["cd", "cds", "disc", "disk", "disque"];
+
+/// Tekst se završava rečju za disk ("Opera (Disc " → da).
+fn ends_with_disc_word(text: &str) -> bool {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .rfind(|t| !t.is_empty())
+        .is_some_and(|t| DISC.contains(&t))
+}
+
+/// Deo naziva sadrži samo oznaku diska ("cd2", " (Disc 2)", "disc two"; uz `after_disc_word`
+/// — reč za disk je odmah ispred — i "2", "II", "two") — nazivi su onda isti album.
+fn only_disc_marker(part: &str, after_disc_word: bool) -> bool {
+    let tokens: Vec<String> = part
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(String::from)
+        .collect();
+    let is_disc_tok = |t: &str| {
+        DISC.contains(&t)
+            || DISC.iter().any(|d| {
+                t.strip_prefix(d).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+            })
+    };
+    let has_disc_word = after_disc_word || tokens.iter().any(|t| is_disc_tok(t));
+    tokens.iter().all(|t| {
+        is_disc_tok(t)
+            || t.chars().all(|c| c.is_ascii_digit())
+            || (has_disc_word && disc_marker(t).is_some())
+    })
+}
+
 /// Svi `Some` i međusobno različiti.
 fn distinct(v: &[Option<u32>]) -> bool {
     let mut seen = std::collections::HashSet::new();
@@ -149,7 +199,12 @@ fn distinct(v: &[Option<u32>]) -> bool {
 
 /// Deo svakog naziva po kome se razlikuju: bez zajedničkog početka i kraja, proširen na
 /// cele reči ("…, priča prva" / "… priča druga" → ", priča prva" / " priča druga").
-fn differing_parts(names: &[String]) -> Vec<String> {
+pub(crate) fn differing_parts(names: &[String]) -> Vec<String> {
+    differing_parts_in_context(names).into_iter().map(|(_, p)| p).collect()
+}
+
+/// Kao `differing_parts`, uz tekst ispred razlike (za "Disc I" / "Disc II").
+fn differing_parts_in_context(names: &[String]) -> Vec<(String, String)> {
     let chars: Vec<Vec<char>> = names.iter().map(|n| n.to_lowercase().chars().collect()).collect();
     let min = chars.iter().map(Vec::len).min().unwrap_or(0);
     let mut p = 0;
@@ -170,13 +225,13 @@ fn differing_parts(names: &[String]) -> Vec<String> {
             while e < c.len() && c[e].is_alphanumeric() {
                 e += 1;
             }
-            c[s..e].iter().collect()
+            (c[..s].iter().collect(), c[s..e].iter().collect())
         })
         .collect()
 }
 
 /// Broj diska iz oznake: "2", "cd2", "disc 2", "II", "prva"/"druga", "first"/"second"…
-fn disc_marker(text: &str) -> Option<u32> {
+pub(crate) fn disc_marker(text: &str) -> Option<u32> {
     let folded: String = text
         .to_lowercase()
         .chars()
@@ -308,17 +363,29 @@ mod tests {
     }
 
     #[test]
-    fn serbian_ordinals_in_cue_title() {
-        // Korisnikov slučaj: "priča druga" se po imenu fajla sortira PRE "priča prva".
+    fn different_titles_are_separate_albums() {
+        // Korisnikov slučaj: "…, priča prva" / "… priča druga" — MusicBrainz ih vodi kao
+        // dva izdanja → dva albuma, nazivi i (prazni) diskovi ostaju.
         let mut f = album(
             ("Đorđe Balašević - Novogodišnji koncert priča druga", "Novogodišnji koncert priča druga"),
             ("Đorđe Balašević - Novogodišnji koncert, priča prva", "Novogodišnji koncert, priča prva"),
         );
-        assert_eq!(assign_cue_discs(&mut f), CueDiscs::Assigned);
-        let d = discs(&f);
-        assert!(d.iter().all(|(t, n, a)| a == "Novogodišnji koncert"
-            && *n == Some(if t.starts_with('B') { 1 } else { 2 })));
-        assert!(f.iter().all(|x| x.disc_total == Some(2)));
+        assert_eq!(assign_cue_discs(&mut f), CueDiscs::SeparateAlbums(2));
+        assert!(f.iter().all(|x| x.disc_number.is_none() && x.album.as_deref() != Some("Novogodišnji koncert")));
+        let mut f = album(("x", "Opera Part I"), ("y", "Opera Part II"));
+        assert_eq!(assign_cue_discs(&mut f), CueDiscs::SeparateAlbums(2));
+    }
+
+    #[test]
+    fn disc_words() {
+        assert!(only_disc_marker(" (cd2)", false));
+        assert!(only_disc_marker("disc two", false));
+        assert!(only_disc_marker("2", false));
+        assert!(only_disc_marker("ii", true));
+        assert!(!only_disc_marker("ii", false));
+        assert!(!only_disc_marker(", priča prva", false));
+        assert!(!only_disc_marker("part ii", false));
+        assert!(ends_with_disc_word("opera (disc "));
     }
 
     #[test]
@@ -328,10 +395,10 @@ mod tests {
         assert!(discs(&f).iter().all(|(t, n, a)| a == "Live"
             && *n == Some(if t.starts_with('B') { 1 } else { 2 })));
 
-        let mut f = album(("x", "Opera Part I"), ("y", "Opera Part II"));
+        let mut f = album(("x", "Opera (Disc II)"), ("y", "Opera (Disc I)"));
         assert_eq!(assign_cue_discs(&mut f), CueDiscs::Assigned);
         assert!(discs(&f).iter().all(|(t, n, a)| a == "Opera"
-            && *n == Some(if t.starts_with('A') { 1 } else { 2 })));
+            && *n == Some(if t.starts_with('B') { 1 } else { 2 })));
     }
 
     #[test]
@@ -345,15 +412,15 @@ mod tests {
 
     #[test]
     fn unknown_order_is_ambiguous() {
-        let mut f = album(("Zeleno", "Zeleno"), ("Plavo", "Plavo"));
+        // Isti naziv (jedan album), a imena fajlova bez oznake diska → pita se korisnik.
+        let mut f = album(("Zeleno", "Album"), ("Plavo", "Album"));
         match assign_cue_discs(&mut f) {
             CueDiscs::Ambiguous(order) => {
                 assert_eq!(order[0], PathBuf::from("/a/Plavo.cue"));
                 apply_disc_order(&mut f, &order);
-                // Nazivi nemaju zajednički deo → ostaju.
                 assert!(discs(&f).iter().all(|(t, n, a)| *n
                     == Some(if t.starts_with('B') { 1 } else { 2 })
-                    && (a == "Zeleno" || a == "Plavo")));
+                    && a == "Album"));
             }
             other => panic!("{other:?}"),
         }

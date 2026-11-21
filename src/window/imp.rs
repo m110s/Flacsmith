@@ -20,9 +20,9 @@ pub struct LookupPanel {
     /// Lista preview redova: šta bi bilo popunjeno za svaki fajl.
     pub preview_list: gtk::ListBox,
     pub only_empty_switch: adw::SwitchRow,
-    /// Album sa više diskova: izbor diska ("All Discs", "Disc 1"…) i diskovi redom
-    /// (indeks u combo-u − 1). `None` za album sa jednim diskom.
-    pub disc_combo: Option<(adw::ComboRow, Vec<u32>)>,
+    /// Više albuma / diskova u listi: izbor dela (indeks u combo-u = indeks u Vec-u,
+    /// prvi je `Part::All`). `None` kad je album jedan deo.
+    pub part_combo: Option<(adw::ComboRow, Vec<crate::models::album_parts::Part>)>,
 }
 
 /// Widgeti MusicBrainz dijaloga.
@@ -40,6 +40,10 @@ pub struct OnlineLookupPanel {
     /// Popuni i naslove numera (po poziciji).
     pub titles_switch: adw::SwitchRow,
     pub apply_btn: gtk::Button,
+    /// "Your Album" — naš album (izabrani deo) za poređenje sa izdanjima.
+    pub ours_row: adw::ActionRow,
+    /// Više albuma / diskova: na koji deo se izdanje primenjuje.
+    pub part_combo: Option<(adw::ComboRow, Vec<crate::models::album_parts::Part>)>,
 }
 
 /// Widgeti Rename Files dijaloga (preimenovanje fajlova po tag patternu).
@@ -65,6 +69,8 @@ pub struct EditorPanel {
     pub va_switch: adw::SwitchRow,
     pub clean_tags_switch: adw::SwitchRow,
     pub tracks_list: gtk::ListBox,
+    /// Više albuma u listi: koji album se uređuje (ostali se ne diraju).
+    pub part_combo: Option<(adw::ComboRow, Vec<crate::models::album_parts::Part>)>,
 }
 
 /// Widgeti jednog per-track reda u editoru.

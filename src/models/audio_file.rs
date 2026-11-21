@@ -395,15 +395,18 @@ impl AudioFile {
         }
     }
 
-    /// Folder izlaznog fajla: folder izvora. Izuzetak: CUE image-i više diskova u
-    /// ISTOM folderu (npr. dva `.wv` + `.cue`) → `CD1/`, `CD2/`… pored njih, da diskovi
-    /// budu odvojeni kao kod klasičnog albuma sa više diskova.
-    pub fn output_dir(&self) -> PathBuf {
+    /// Folder izlaznog fajla: folder izvora. Izuzetak su CUE image-i više delova u ISTOM
+    /// folderu (npr. dva `.wv` + `.cue`): `separate_albums` (različiti ALBUM nazivi, vidi
+    /// `disc_detect`) → podfolder po nazivu albuma; diskovi jednog albuma → `CD1/`, `CD2/`.
+    pub fn output_dir(&self, separate_albums: bool) -> PathBuf {
         let dir = self.path.parent().unwrap_or(Path::new(".")).to_path_buf();
-        match (&self.cue_track, self.disc_number, self.disc_total) {
-            (Some(_), Some(d), Some(total)) if total > 1 && disc_folder_number(&dir).is_none() => {
-                dir.join(format!("CD{d}"))
-            }
+        if self.cue_track.is_none() || disc_folder_number(&dir).is_some() {
+            return dir;
+        }
+        let album = self.album.as_deref().map(sanitize_filename).unwrap_or_default();
+        match (self.disc_number, self.disc_total) {
+            _ if separate_albums && !album.is_empty() => dir.join(album),
+            (Some(d), Some(total)) if total > 1 => dir.join(format!("CD{d}")),
             _ => dir,
         }
     }
@@ -710,20 +713,23 @@ mod album_key_tests {
             cue_path: None,
         });
         // Jedan disk: izlaz pored izvora.
-        assert_eq!(f.output_dir(), PathBuf::from("/m/Album"));
+        assert_eq!(f.output_dir(false), PathBuf::from("/m/Album"));
         assert_eq!(f.output_stem(), "03 - Naslov- tri");
-        // Više diskova u istom folderu → CD2/.
+        // Posebni albumi u istom folderu → podfolder po nazivu albuma.
+        f.album = Some("Koncert, priča prva".into());
+        assert_eq!(f.output_dir(true), PathBuf::from("/m/Album/Koncert, priča prva"));
+        // Više diskova jednog albuma u istom folderu → CD2/.
         f.disc_number = Some(2);
         f.disc_total = Some(2);
-        assert_eq!(f.output_dir(), PathBuf::from("/m/Album/CD2"));
+        assert_eq!(f.output_dir(false), PathBuf::from("/m/Album/CD2"));
         // Već u disk-folderu → ostaje tu.
         f.path = PathBuf::from("/m/Album/CD2/x.wv");
-        assert_eq!(f.output_dir(), PathBuf::from("/m/Album/CD2"));
+        assert_eq!(f.output_dir(true), PathBuf::from("/m/Album/CD2"));
         // Običan fajl (ne CUE) nikad ne menja folder.
         let mut g = file_at(PathBuf::from("/m/Album/01.flac"));
         g.disc_number = Some(2);
         g.disc_total = Some(2);
-        assert_eq!(g.output_dir(), PathBuf::from("/m/Album"));
+        assert_eq!(g.output_dir(true), PathBuf::from("/m/Album"));
     }
 
     #[test]

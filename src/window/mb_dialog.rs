@@ -2,6 +2,7 @@
 //! je u `crate::mb_apply`). Sam dijalog se gradi u `dialogs.rs`.
 
 use super::*;
+use crate::models::AudioFile;
 use gtk::subclass::prelude::*;
 use gtk::{glib, prelude::*};
 use libadwaita as adw;
@@ -15,18 +16,7 @@ impl FlacsmithWindow {
             Some(p) => p,
             None => return,
         };
-        let (album, artist) = {
-            let files = imp.session.files();
-            let first = files.first();
-            (
-                first.and_then(|f| f.album.clone()).unwrap_or_default(),
-                first
-                    .and_then(|f| f.album_artist.clone().or_else(|| f.artist.clone()))
-                    .unwrap_or_default(),
-            )
-        };
-        op.album_row.set_text(&album);
-        op.artist_row.set_text(&artist);
+        self.mb_show_part(&op);
 
         while let Some(c) = op.results_list.first_child() {
             op.results_list.remove(&c);
@@ -35,6 +25,59 @@ impl FlacsmithWindow {
         imp.mb_detail.replace(None);
         op.apply_btn.set_sensitive(false);
         op.status_label.set_text("Enter album and artist, then Search.");
+    }
+
+    /// Numere izabranog dela albuma ("Apply To"); ceo album kad izbora nema.
+    pub(super) fn mb_scope_files(&self) -> Vec<AudioFile> {
+        let op = self.imp().online_panel.borrow().clone();
+        let part = super::filenames::selected_part(op.as_ref().and_then(|o| o.part_combo.as_ref()));
+        self.imp().session.files().iter().filter(|f| part.contains(f)).cloned().collect()
+    }
+
+    /// Album / izvođač za pretragu i "Your Album" iz izabranog dela.
+    fn mb_show_part(&self, op: &imp::OnlineLookupPanel) {
+        let files = self.mb_scope_files();
+        let Some(first) = files.first() else { return };
+        let nonempty = |o: &Option<String>| o.clone().filter(|s| !s.trim().is_empty());
+        op.album_row.set_text(&first.album.clone().unwrap_or_default());
+        op.artist_row.set_text(
+            &first.album_artist.clone().or_else(|| first.artist.clone()).unwrap_or_default(),
+        );
+        let mut sub: Vec<String> = Vec::new();
+        sub.push(nonempty(&first.album).unwrap_or_else(|| "Unknown Album".into()));
+        sub.extend(nonempty(&first.album_artist).or_else(|| nonempty(&first.artist)));
+        sub.extend(nonempty(&first.year));
+        sub.push(format!("{} tracks", files.len()));
+        let discs: std::collections::BTreeSet<u32> =
+            files.iter().map(|f| f.disc_number.unwrap_or(1)).collect();
+        if discs.len() > 1 {
+            sub.push(format!("{} discs", discs.len()));
+        }
+        op.ours_row.set_subtitle(&sub.join(" · "));
+    }
+
+    /// Promenjen deo ("Apply To"): pretraga i "Your Album" prate izabrani deo; rezultati
+    /// ostaju (pregled i Apply se računaju za novi deo).
+    pub(super) fn mb_part_changed(&self) {
+        if let Some(op) = self.imp().online_panel.borrow().clone() {
+            self.mb_show_part(&op);
+        }
+    }
+
+    /// Izdanje otvoreno dok je izabrano "All", a lista ima više delova: izaberi deo čiji
+    /// se naslovi numera poklapaju sa izdanjem (npr. "priča druga" → taj album).
+    fn mb_auto_part(&self, detail: &crate::musicbrainz::MbReleaseDetail) {
+        use crate::models::album_parts::{best_part_for_titles, Part};
+        let Some(op) = self.imp().online_panel.borrow().clone() else { return };
+        let Some((row, parts)) = &op.part_combo else { return };
+        if parts.get(row.selected() as usize) != Some(&Part::All) {
+            return;
+        }
+        let titles: Vec<String> = detail.tracks.iter().map(|t| t.title.clone()).collect();
+        let best = best_part_for_titles(&self.imp().session.files(), parts, &titles);
+        if let Some(i) = best.and_then(|b| parts.iter().position(|p| *p == b)) {
+            row.set_selected(i as u32);
+        }
     }
 
     /// Pokreni MusicBrainz pretragu u pozadinskom thread-u.
@@ -101,7 +144,7 @@ impl FlacsmithWindow {
                 // Izdanja koja se slažu sa našim albumom (ceo album ili jedan njegov
                 // disk) dobijaju ✓.
                 use crate::musicbrainz::Fit;
-                let groups = crate::mb_apply::disc_groups(&imp.session.files());
+                let groups = crate::mb_apply::disc_groups(&self.mb_scope_files());
                 let ours: u32 = groups.values().sum();
                 let matching = list.iter().filter(|r| r.fit(&groups) != Fit::No).count();
                 op.status_label.set_text(&format!(
@@ -179,6 +222,7 @@ impl FlacsmithWindow {
                 op.apply_btn.set_sensitive(false);
             }
             Ok(detail) => {
+                self.mb_auto_part(&detail);
                 let n = detail.tracks.len();
                 op.status_label.set_text(&format!(
                     "Loaded “{}” — {} tracks. Apply to fill tags.",
@@ -203,10 +247,33 @@ impl FlacsmithWindow {
         };
         let only_empty = op.only_empty_switch.is_active();
         let set_titles = op.titles_switch.is_active();
+        let part = super::filenames::selected_part(op.part_combo.as_ref());
 
-        let outcome = imp
-            .session
-            .edit(|files| crate::mb_apply::apply_release(files, &detail, only_empty, set_titles));
+        // Izdanje od jednog diska ne ide preko više albuma / diskova odjednom (svi bi
+        // dobili iste naslove) — mora se izabrati deo.
+        if detail.disc_count <= 1
+            && part == crate::models::album_parts::Part::All
+            && op.part_combo.is_some()
+        {
+            let toast = adw::Toast::new(
+                "This release is a single album — choose which one it is for in “Apply To”",
+            );
+            toast.set_timeout(6);
+            imp.toast_overlay.add_toast(toast);
+            return;
+        }
+
+        // Samo numere izabranog dela; ostale se ne diraju.
+        let outcome = imp.session.edit(|files| {
+            let mut sub: Vec<AudioFile> = files.iter().filter(|f| part.contains(f)).cloned().collect();
+            let o = crate::mb_apply::apply_release(&mut sub, &detail, only_empty, set_titles);
+            for s in sub {
+                if let Some(f) = files.iter_mut().find(|f| f.id == s.id) {
+                    *f = s;
+                }
+            }
+            o
+        });
         let (changed, unknown_disc) = (outcome.changed, outcome.unknown_disc);
 
         op.dialog.close();
@@ -247,6 +314,7 @@ impl FlacsmithWindow {
         // Keš pogodak → instant, bez mreže.
         if let Some(detail) = imp.mb_detail_cache.borrow().get(&mbid).cloned() {
             self.mb_on_detail_done(Ok(detail.clone()));
+            self.mb_auto_part(&detail);
             self.mb_present_dialog(detail);
             return;
         }
@@ -288,7 +356,6 @@ impl FlacsmithWindow {
 
     /// Sagradi i prikaži AdwDialog sa side-by-side poređenjem (MusicBrainz vs lokalni).
     pub(super) fn mb_present_dialog(&self, detail: crate::musicbrainz::MbReleaseDetail) {
-        let imp = self.imp();
 
         let dialog = adw::Dialog::new();
         dialog.set_title(&detail.release.title);
@@ -388,16 +455,14 @@ impl FlacsmithWindow {
                 (num, t.title.clone())
             })
             .collect();
-        let locals: Vec<(String, Option<String>)> = imp
-            .session
-            .files()
-            .iter()
-            .map(|f| (f.filename.clone(), f.title.clone()))
-            .collect();
+        // Naše numere: izabrani deo ("Apply To"), isto kao Apply.
+        let scope = self.mb_scope_files();
+        let locals: Vec<(String, Option<String>)> =
+            scope.iter().map(|f| (f.filename.clone(), f.title.clone())).collect();
         // Redovi poređenja: MB numera ↔ naša numera po ISTOM pravilu kao Apply (disk +
         // broj numere), ne po redosledu. Naše neuparene numere idu na kraj.
         let pairs: Vec<(Option<usize>, Option<usize>)> = {
-            let matches = crate::mb_apply::match_tracks(&imp.session.files(), &detail);
+            let matches = crate::mb_apply::match_tracks(&scope, &detail);
             let mut v: Vec<(Option<usize>, Option<usize>)> = (0..mb_rows.len())
                 .map(|k| (Some(k), matches.iter().position(|m| *m == Some(k))))
                 .collect();
@@ -420,7 +485,7 @@ impl FlacsmithWindow {
         count.set_use_markup(true);
         count.set_wrap(true);
         count.set_xalign(0.0);
-        let fit = detail.release.fit(&crate::mb_apply::disc_groups(&imp.session.files()));
+        let fit = detail.release.fit(&crate::mb_apply::disc_groups(&scope));
         let counts_match = matches!(fit, Fit::Whole | Fit::Disc(_));
         let mb_part = if multi {
             format!("<b>{}</b> tracks on {} discs", mb_count, detail.disc_count)

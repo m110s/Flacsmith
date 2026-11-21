@@ -42,30 +42,42 @@ impl FlacsmithWindow {
         // Jedan klik ne radi ništa (nema selekcije); dvoklik / Enter = izmena naslova.
         self.imp().track_list.set_activate_on_single_click(false);
 
-        // Zaglavlje "Disc N" ispred prve numere svakog diska (album sa više diskova).
-        // GTK4 prikazuje zaglavlje samo ako ga postavi header funkcija liste — direktan
-        // `row.set_header` van nje ostaje bez roditelja i ne vidi se.
+        // Zaglavlje ispred prve numere svakog albuma (više albuma u listi: naziv
+        // albuma) / diska (album sa više diskova: "Disc N"). GTK4 prikazuje zaglavlje
+        // samo ako ga postavi header funkcija liste — direktan `row.set_header` van nje
+        // ostaje bez roditelja i ne vidi se.
         self.imp().track_list.set_header_func(glib::clone!(
             #[weak(rename_to = window)]
             self,
             move |row, before| {
+                use crate::models::album_parts::{album_of, album_titles};
                 let files = window.imp().session.files();
-                let disc_at = |r: &gtk::ListBoxRow| {
-                    files.get(r.index().max(0) as usize).map(|f| f.disc_number.unwrap_or(1))
+                let multi_album = album_titles(&files).len() > 1;
+                let key_at = |r: &gtk::ListBoxRow| {
+                    files.get(r.index().max(0) as usize).map(|f| {
+                        (if multi_album { album_of(f) } else { String::new() }, f.disc_number.unwrap_or(1))
+                    })
                 };
                 let multi_disc = {
                     let mut discs = files.iter().map(|f| f.disc_number.unwrap_or(1));
                     let first = discs.next();
                     discs.any(|d| Some(d) != first)
                 };
-                let disc = disc_at(row);
-                let starts_disc = match before {
-                    None => true,
-                    Some(b) => disc_at(b) != disc,
+                let key = key_at(row);
+                let prev = before.and_then(key_at);
+                let text = match (&key, &prev) {
+                    (Some((album, d)), prev) if multi_album && prev.as_ref().map(|p| &p.0) != Some(album) => {
+                        let name = if album.is_empty() { "(No Album Title)" } else { album.as_str() };
+                        Some(if multi_disc { format!("{name} · Disc {d}") } else { name.to_string() })
+                    }
+                    (Some((_, d)), prev) if multi_disc && prev.as_ref().map(|p| p.1) != Some(*d) => {
+                        Some(format!("Disc {d}"))
+                    }
+                    _ => None,
                 };
-                match disc {
-                    Some(d) if multi_disc && starts_disc => {
-                        let header = gtk::Label::new(Some(&format!("Disc {d}")));
+                match text {
+                    Some(text) => {
+                        let header = gtk::Label::new(Some(&text));
                         header.set_xalign(0.0);
                         header.add_css_class("heading");
                         header.add_css_class("disc-header");

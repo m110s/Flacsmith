@@ -2,6 +2,7 @@
 //! Sam dijalog se gradi u `dialogs.rs`.
 
 use super::*;
+use crate::models::AudioFile;
 use gtk::subclass::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
@@ -9,12 +10,18 @@ use libadwaita::prelude::*;
 
 impl FlacsmithWindow {
     /// Popuni album polja (iz prvog fajla) + (re)gradi per-track redove.
+    /// Numere koje Edit Album uređuje: izabrani album ("Apply To") ili sve.
+    fn editor_scope_files(&self, editor: &imp::EditorPanel) -> Vec<AudioFile> {
+        let part = super::filenames::selected_part(editor.part_combo.as_ref());
+        self.imp().session.files().iter().filter(|f| part.contains(f)).cloned().collect()
+    }
+
     pub(super) fn populate_editor(&self, editor: &imp::EditorPanel) {
         let imp = self.imp();
 
-        // Album polja iz prvog fajla.
+        // Album polja iz prvog fajla (izabranog albuma).
         {
-            let files = imp.session.files();
+            let files = self.editor_scope_files(editor);
             if let Some(first) = files.first() {
                 editor
                     .album_row
@@ -49,7 +56,7 @@ impl FlacsmithWindow {
         }
         imp.editor_track_rows.borrow_mut().clear();
 
-        let files = imp.session.files();
+        let files = self.editor_scope_files(editor);
 
         // Grupisanje po diskovima: samo ako numere stvarno pokrivaju 2+ diska.
         let mut distinct_discs = std::collections::BTreeSet::new();
@@ -213,11 +220,12 @@ impl FlacsmithWindow {
         };
         let disc_total_cleared = disc_total_trim.is_empty();
 
+        let part = super::filenames::selected_part(editor.part_combo.as_ref());
         imp.session.edit(|files| {
             let rows = imp.editor_track_rows.borrow();
 
-            // Album-level → svi.
-            for f in files.iter_mut() {
+            // Album-level → sve numere izabranog albuma (ostali albumi se ne diraju).
+            for f in files.iter_mut().filter(|f| part.contains(f)) {
                 f.album = album.clone();
                 // Ne-VA album: izvođač numere prati izvođača albuma (prazan, stari
                 // album artist ili ista osoba drugačije napisana). Inače bi ARTIST tag

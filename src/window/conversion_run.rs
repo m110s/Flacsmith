@@ -69,13 +69,17 @@ impl FlacsmithWindow {
             }
         }
 
+        // Više albuma u listi (različiti ALBUM nazivi) → svaki u svoj podfolder.
+        let separate_albums =
+            crate::models::album_parts::album_titles(&imp.session.files()).len() > 1;
+
         // Izlazni fajlovi ne smeju da pregaze postojeće (osim izvora, koji se pre
         // konverzije premeštaju u `Original/`) ni jedan drugi.
         {
             let sources: HashSet<&Path> = selected.iter().map(|f| f.path.as_path()).collect();
             let mut outputs: HashSet<PathBuf> = HashSet::new();
             for af in &selected {
-                let out = af.output_dir().join(format!("{}.{}", af.output_stem(), ext));
+                let out = af.output_dir(separate_albums).join(format!("{}.{}", af.output_stem(), ext));
                 let taken = (out.exists() && !sources.contains(out.as_path())) || !outputs.insert(out.clone());
                 if taken {
                     self.set_converting(false);
@@ -113,7 +117,7 @@ impl FlacsmithWindow {
 
         'outer: for af in selected {
             let root = af.path.parent().unwrap_or(Path::new(".")).to_path_buf();
-            let out_dir = af.output_dir();
+            let out_dir = af.output_dir(separate_albums);
             if let Err(e) = std::fs::create_dir_all(&out_dir) {
                 move_error = Some(format!("Failed to create {}: {}", out_dir.display(), e));
                 break 'outer;

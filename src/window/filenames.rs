@@ -105,14 +105,8 @@ impl FlacsmithWindow {
 /// Vrati izabrani string iz combo-a paterna (ili "Auto-detect" ako nije postavljen).
 /// Numere na koje se odnosi Tags from Filenames: sve, ili samo izabrani disk.
 pub(super) fn lookup_files(lp: &imp::LookupPanel, files: &[AudioFile]) -> Vec<AudioFile> {
-    let disc = lp.disc_combo.as_ref().and_then(|(row, discs)| {
-        (row.selected() as usize).checked_sub(1).and_then(|i| discs.get(i).copied())
-    });
-    files
-        .iter()
-        .filter(|f| disc.is_none_or(|d| f.disc_number.unwrap_or(1) == d))
-        .cloned()
-        .collect()
+    let part = selected_part(lp.part_combo.as_ref());
+    files.iter().filter(|f| part.contains(f)).cloned().collect()
 }
 
 pub(super) fn lookup_selected_pattern(lp: &imp::LookupPanel) -> String {
@@ -121,4 +115,13 @@ pub(super) fn lookup_selected_pattern(lp: &imp::LookupPanel) -> String {
         .and_then(|o| o.downcast::<gtk::StringObject>().ok())
         .map(|s| s.string().to_string())
         .unwrap_or_else(|| "Auto-detect".to_string())
+}
+
+/// Izabrani deo albuma u combo redu (`Part::All` kad reda nema).
+pub(super) fn selected_part(
+    combo: Option<&(adw::ComboRow, Vec<crate::models::album_parts::Part>)>,
+) -> crate::models::album_parts::Part {
+    combo
+        .and_then(|(row, parts)| parts.get(row.selected() as usize).cloned())
+        .unwrap_or(crate::models::album_parts::Part::All)
 }

@@ -274,6 +274,13 @@ impl FlacsmithWindow {
                 toast.set_timeout(4);
                 self.imp().toast_overlay.add_toast(toast);
             }
+            CueDiscs::SeparateAlbums(n) => {
+                let toast = adw::Toast::new(&format!(
+                    "{n} albums in this folder — tools work on one album at a time"
+                ));
+                toast.set_timeout(5);
+                self.imp().toast_overlay.add_toast(toast);
+            }
             CueDiscs::NotMultiCue => {}
         }
         self.add_to_album(expanded_all, replace);

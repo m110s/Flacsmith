@@ -34,6 +34,11 @@ impl FlacsmithWindow {
                 .map(|f| std::fs::metadata(&f.path).map(|m| m.len()).unwrap_or(f.file_size))
                 .sum();
             let mut l3 = vec![format!("{} track{}", n, if n == 1 { "" } else { "s" })];
+            // Više albuma u listi (npr. dva CUE-a "priča prva" / "priča druga").
+            let albums = crate::models::album_parts::album_titles(&files).len();
+            if albums > 1 {
+                l3.insert(0, format!("{albums} albums"));
+            }
             if total_ms > 0 {
                 l3.push(format_total_duration(total_ms));
             }

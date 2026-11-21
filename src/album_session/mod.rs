@@ -432,11 +432,23 @@ impl AlbumSession {
 /// Redosled: folder, pa disk, numera i ime fajla (prirodno) — pesme dodate jedna
 /// po jedna stoje po redu albuma, a više foldera ne meša numere.
 fn sort_files(files: &mut [AudioFile]) {
+    use crate::models::album_parts::{album_of, album_titles};
     use crate::sidebar::file_types::natural_cmp;
+    // Više albuma u listi (npr. "priča prva" / "priča druga"): prvo po albumu, redom.
+    let titles = album_titles(files);
+    let album_idx = |f: &AudioFile| {
+        if titles.len() > 1 {
+            titles.iter().position(|t| *t == album_of(f)).unwrap_or(0)
+        } else {
+            0
+        }
+    };
     files.sort_by(|a, b| {
         let da = a.path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
         let db = b.path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-        natural_cmp(&da, &db)
+        album_idx(a)
+            .cmp(&album_idx(b))
+            .then_with(|| natural_cmp(&da, &db))
             .then(a.disc_number.unwrap_or(0).cmp(&b.disc_number.unwrap_or(0)))
             .then(a.track_number.unwrap_or(0).cmp(&b.track_number.unwrap_or(0)))
             .then_with(|| natural_cmp(&a.filename, &b.filename))
