@@ -74,13 +74,8 @@ impl FlacsmithWindow {
         action("close-album", Self::close_album);
         action("delete-originals", Self::show_delete_originals_dialog);
         action("shortcuts", Self::show_shortcuts_dialog);
-
-        if let Some(app) = self.application() {
-            app.set_accels_for_action("win.open-folder", &["<Control>o"]);
-            app.set_accels_for_action("win.open-files", &["<Control><Shift>o"]);
-            app.set_accels_for_action("win.save", &["<Control>s"]);
-            app.set_accels_for_action("win.shortcuts", &["<Control>question"]);
-        }
+        // Prečice (Ctrl+O, Ctrl+S…) se registruju u `application.rs` (startup): ovde
+        // prozor još nema aplikaciju, pa bi se tiho preskočile.
     }
 
     fn set_action_enabled(&self, name: &str, enabled: bool) {

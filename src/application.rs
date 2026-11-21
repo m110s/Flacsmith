@@ -114,8 +114,18 @@ mod imp {
             ));
             app.add_action(&quit_action);
 
-            app.set_accels_for_action("app.preferences", &["<Control>comma"]);
-            app.set_accels_for_action("app.quit", &["<Control>q"]);
+            // Sve prečice na jednom mestu (i `win.*`: u `constructed` prozora aplikacija
+            // još nije postavljena). Spisak u Keyboard Shortcuts: `window/shortcuts.rs`.
+            for (action, accels) in [
+                ("app.preferences", &["<Control>comma"][..]),
+                ("app.quit", &["<Control>q"]),
+                ("win.open-folder", &["<Control>o"]),
+                ("win.open-files", &["<Control><Shift>o"]),
+                ("win.save", &["<Control>s"]),
+                ("win.shortcuts", &["<Control>question"]),
+            ] {
+                app.set_accels_for_action(action, accels);
+            }
         }
     }
 
