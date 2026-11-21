@@ -28,6 +28,9 @@ pub struct CueSheet {
     /// Imena FILE-ova kojima CUE referiše (redosled, bez duplikata).
     pub files: Vec<String>,
     pub tracks: Vec<CueTrack>,
+    /// `REM DISCNUMBER n` / `REM TOTALDISCS n` (EAC i drugi ih ponekad upisuju).
+    pub disc_number: Option<u32>,
+    pub disc_total: Option<u32>,
 }
 
 impl CueSheet {
@@ -51,6 +54,8 @@ impl CueSheet {
         let mut cur_file: Option<String> = None;
         let mut tracks: Vec<CueTrack> = Vec::new();
         let mut in_track = false;
+        let mut disc_number = None;
+        let mut disc_total = None;
 
         for raw in text.lines() {
             let line = raw.trim();
@@ -120,6 +125,25 @@ impl CueSheet {
                         }
                     }
                 }
+                "REM" => {
+                    // "REM DISCNUMBER 2", "REM DISCNUMBER 2/3", "REM TOTALDISCS 3"
+                    let mut parts = rest.split_whitespace();
+                    let key = parts.next().unwrap_or("").to_uppercase();
+                    let val = parts.next().unwrap_or("").trim_matches('"');
+                    let mut nums = val.split('/').map(|n| n.trim().parse::<u32>().ok());
+                    match key.as_str() {
+                        "DISCNUMBER" => {
+                            disc_number = nums.next().flatten().filter(|n| *n > 0);
+                            if let Some(t) = nums.next().flatten() {
+                                disc_total = Some(t);
+                            }
+                        }
+                        "TOTALDISCS" | "DISCTOTAL" => {
+                            disc_total = nums.next().flatten().filter(|n| *n > 0);
+                        }
+                        _ => {}
+                    }
+                }
                 _ => {}
             }
         }
@@ -146,6 +170,8 @@ impl CueSheet {
         }
 
         Some(CueSheet {
+            disc_number,
+            disc_total,
             performer,
             title,
             files,
@@ -526,6 +552,15 @@ fn unquote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_rem_disc_number() {
+        let cue = "REM DISCNUMBER 2/3\r\nTITLE \"A\"\r\nFILE \"a.wv\" WAVE\r\n  TRACK 01 AUDIO\r\n    INDEX 01 00:00:00\r\n";
+        let s = CueSheet::parse(cue).unwrap();
+        assert_eq!((s.disc_number, s.disc_total), (Some(2), Some(3)));
+        let s = CueSheet::parse("REM TOTALDISCS 2\nREM DISCNUMBER 1\nTITLE \"A\"\nFILE \"a.wv\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n").unwrap();
+        assert_eq!((s.disc_number, s.disc_total), (Some(1), Some(2)));
+    }
 
     #[test]
     fn parses_single_file_album() {

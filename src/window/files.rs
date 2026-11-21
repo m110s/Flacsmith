@@ -256,11 +256,121 @@ impl FlacsmithWindow {
 
     /// Pročitani (u pozadini) fajlovi ulaze u sesiju; UI se osvežava iz njenih
     /// signala (`on_files_changed`). `replace` = novi album zamenjuje stari.
-    pub(super) fn finish_add_files(&self, expanded_all: Vec<AudioFile>, replace: bool) {
-        let imp = self.imp();
+    pub(super) fn finish_add_files(&self, mut expanded_all: Vec<AudioFile>, replace: bool) {
+        use crate::models::disc_detect::{assign_cue_discs, CueDiscs};
         if expanded_all.is_empty() {
             return;
         }
+        // Više CUE image-a u folderu = više diskova. Redosled iz naziva ("prva/druga",
+        // "CD1/CD2"…); kad se ne vidi iz naziva — pita korisnika pre ulaska u album.
+        match assign_cue_discs(&mut expanded_all) {
+            CueDiscs::Ambiguous(order) => {
+                self.ask_disc_order(expanded_all, order, replace);
+                return;
+            }
+            CueDiscs::Assigned => {
+                let n = expanded_all.iter().filter_map(|f| f.disc_total).max().unwrap_or(0);
+                let toast = adw::Toast::new(&format!("{n} disc images — numbered from their names"));
+                toast.set_timeout(4);
+                self.imp().toast_overlay.add_toast(toast);
+            }
+            CueDiscs::NotMultiCue => {}
+        }
+        self.add_to_album(expanded_all, replace);
+    }
+
+    /// Album od više CUE image-a čiji se redosled ne vidi iz naziva: korisnik slaže
+    /// diskove (gore/dole), pa numere ulaze u album sa brojevima diska.
+    fn ask_disc_order(&self, files: Vec<AudioFile>, order: Vec<PathBuf>, replace: bool) {
+        use crate::models::disc_detect::{apply_disc_order, disc_infos};
+        let infos = disc_infos(&files, &order);
+        let dialog = adw::AlertDialog::new(
+            Some("Which Disc Comes First?"),
+            Some(&format!(
+                "This album has {} disc images, but their order can't be read from the \
+                 names. Put them in order:",
+                infos.len()
+            )),
+        );
+        let list = gtk::ListBox::new();
+        list.set_selection_mode(gtk::SelectionMode::None);
+        list.add_css_class("boxed-list");
+        // Šire od podrazumevanog AlertDialog-a (kao Delete Original Files).
+        list.set_size_request(420, -1);
+        dialog.set_extra_child(Some(&list));
+        let order = std::rc::Rc::new(std::cell::RefCell::new(infos));
+
+        // Redovi se grade iznova posle svakog pomeranja.
+        fn rebuild(
+            list: &gtk::ListBox,
+            order: &std::rc::Rc<std::cell::RefCell<Vec<crate::models::disc_detect::DiscInfo>>>,
+        ) {
+            while let Some(c) = list.first_child() {
+                list.remove(&c);
+            }
+            let n = order.borrow().len();
+            for (i, d) in order.borrow().iter().enumerate() {
+                let row = adw::ActionRow::new();
+                row.set_title(&glib::markup_escape_text(&d.title));
+                row.set_subtitle(&glib::markup_escape_text(&format!(
+                    "{} tracks · {}…",
+                    d.tracks,
+                    d.first_titles.join(", ")
+                )));
+                let num = gtk::Label::new(Some(&format!("Disc {}", i + 1)));
+                num.add_css_class("heading");
+                row.add_prefix(&num);
+                for (icon, delta, tip) in [("go-up-symbolic", -1isize, "Move Up"), ("go-down-symbolic", 1, "Move Down")] {
+                    let b = gtk::Button::from_icon_name(icon);
+                    b.add_css_class("flat");
+                    b.set_valign(gtk::Align::Center);
+                    b.set_tooltip_text(Some(tip));
+                    let j = i as isize + delta;
+                    b.set_sensitive(j >= 0 && (j as usize) < n);
+                    b.connect_clicked(glib::clone!(
+                        #[weak]
+                        list,
+                        #[strong]
+                        order,
+                        move |_| {
+                            order.borrow_mut().swap(i, j as usize);
+                            rebuild(&list, &order);
+                        }
+                    ));
+                    row.add_suffix(&b);
+                }
+                list.append(&row);
+            }
+        }
+        rebuild(&list, &order);
+
+        dialog.add_response("ok", "_Use This Order");
+        dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("ok"));
+        // Zatvaranje (Esc) = prihvati prikazani redosled — album se ionako učitava.
+        dialog.set_close_response("ok");
+        let files = std::cell::RefCell::new(Some(files));
+        dialog.connect_response(
+            None,
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                #[strong]
+                order,
+                move |_, _| {
+                    let Some(mut files) = files.borrow_mut().take() else { return };
+                    let cues: Vec<PathBuf> = order.borrow().iter().map(|d| d.cue.clone()).collect();
+                    apply_disc_order(&mut files, &cues);
+                    window.add_to_album(files, replace);
+                }
+            ),
+        );
+        dialog.present(Some(self));
+    }
+
+    /// Numere ulaze u album (zamena ili dodavanje); poruke posle učitavanja.
+    fn add_to_album(&self, expanded_all: Vec<AudioFile>, replace: bool) {
+        let imp = self.imp();
         let total = expanded_all.len();
         let added = if replace {
             imp.session.replace(expanded_all)

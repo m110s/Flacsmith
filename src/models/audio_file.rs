@@ -256,8 +256,9 @@ impl AudioFile {
                 // CUE: ukupan broj numera je broj numera u sheet-u.
                 total_tracks: Some(sheet.tracks.len() as u32),
                 // Disc info iz tagova izvornog FLAC-a (CUE sheet ih retko nosi).
-                disc_number: meta.disc_number,
-                disc_total: meta.disc_total,
+                // Disk: REM DISCNUMBER iz CUE-a, pa tagovi izvornog fajla.
+                disc_number: sheet.disc_number.or(meta.disc_number),
+                disc_total: sheet.disc_total.or(meta.disc_total),
                 compilation: meta.compilation,
                 has_embedded_cover: meta.has_cover,
                 cue_track: Some(cue_track),
