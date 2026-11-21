@@ -614,24 +614,29 @@ pub fn album_key(path: &std::path::Path) -> std::path::PathBuf {
     }
 }
 
-/// Broj diska iz imena foldera: `CD1`, `CD 2`, `Disc_3`, `disk-4`, `cd.5` → 1…5.
+/// Broj diska iz imena foldera: `CD1`, `CD 2`, `Disc_3`, `disk-4`, `cd.5` → 1…5, i
+/// sa podnaslovom diska: `CD1 - The Original Album`, `Disc 2 (Bonus)`.
 pub fn disc_folder_number(dir: &Path) -> Option<u32> {
-    let name = dir.file_name()?.to_string_lossy().to_lowercase();
-    let rest = ["cd", "disc", "disk"]
-        .iter()
-        .find_map(|p| name.strip_prefix(p))?
-        .trim_start_matches([' ', '_', '-', '.']);
-    if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    rest.parse().ok().filter(|n| *n > 0)
+    let name = dir.file_name()?.to_string_lossy().to_string();
+    super::disc_detect::leading_disc_marker(&name).map(|(n, _)| n)
 }
 
 /// Numera iz disk-foldera (`Album/CD2/…`) bez DISCNUMBER taga dobija broj diska iz
 /// imena foldera, a bez DISCTOTAL taga — najveći broj disk-foldera pored njega.
+/// Inače (obična numera, ne CUE) — iz oznake u nazivu albuma ("Layla CD2",
+/// "CD1 - The Original Album").
 fn fill_disc_from_folder(f: &mut AudioFile) {
     let Some(dir) = f.path.parent() else { return };
-    let Some(n) = disc_folder_number(dir) else { return };
+    let Some(n) = disc_folder_number(dir) else {
+        if f.disc_number.is_none() && f.cue_track.is_none() {
+            f.disc_number = f
+                .album
+                .as_deref()
+                .and_then(super::disc_detect::album_disc_marker)
+                .map(|(n, _)| n);
+        }
+        return;
+    };
     if f.disc_number.is_none() {
         f.disc_number = Some(n);
     }
@@ -779,6 +784,10 @@ mod album_key_tests {
         assert_eq!(disc_folder_number(Path::new("/m/A/disk_10")), Some(10));
         assert_eq!(disc_folder_number(Path::new("/m/A/CD Singles")), None);
         assert_eq!(disc_folder_number(Path::new("/m/A/CD0")), None);
+        assert_eq!(disc_folder_number(Path::new("/m/A/CD1 - The Original Album")), Some(1));
+        assert_eq!(disc_folder_number(Path::new("/m/A/CD2 - Bonus material")), Some(2));
+        assert_eq!(disc_folder_number(Path::new("/m/A/Disco Inferno")), None);
+        assert_eq!(disc_folder_number(Path::new("/m/A/Layla CD2")), None);
 
         let root = std::env::temp_dir().join(format!("flacsmith-discs-{}", std::process::id()));
         for d in ["CD1", "CD2", "CD3", "Covers"] {
@@ -797,6 +806,15 @@ mod album_key_tests {
         let mut h = file_at(root.join("01.flac"));
         fill_disc_from_folder(&mut h);
         assert_eq!(h.disc_number, None);
+        // ... osim kad naziv albuma nosi oznaku diska.
+        h.album = Some("Layla CD2".into());
+        fill_disc_from_folder(&mut h);
+        assert_eq!(h.disc_number, Some(2));
+        // "CD1 - …" folder.
+        std::fs::create_dir_all(root.join("CD1 - The Original Album")).unwrap();
+        let mut k = file_at(root.join("CD1 - The Original Album/01.flac"));
+        fill_disc_from_folder(&mut k);
+        assert_eq!((k.disc_number, k.disc_total), (Some(1), Some(3)));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

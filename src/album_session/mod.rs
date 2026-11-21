@@ -51,15 +51,24 @@ pub struct AlbumGroup {
     pub ids: Vec<u64>,
 }
 
-/// Ključ albuma pri dodavanju numere: naziv albuma + izvođač albuma (bez izvođača —
-/// folder albuma); bez naziva — folder albuma (`album_key`: CD1/CD2 su isti album).
-/// Bez obzira na velika slova, dijakritike i interpunkciju.
-pub fn group_key(f: &AudioFile) -> String {
+/// Ključevi albuma pri dodavanju numere (numera ide u album sa kojim deli BAR JEDAN
+/// ključ): naziv albuma + izvođač albuma (bez izvođača — folder albuma); bez naziva —
+/// folder albuma (`album_key`: CD1/CD2 su isti album). Bez obzira na velika slova,
+/// dijakritike i interpunkciju.
+///
+/// Naziv sa oznakom diska ("CD1 - The Original Album" / "CD2 - Bonus material",
+/// "Layla CD1" / "Layla CD2") je disk albuma, ne poseban album: ključ je naziv bez
+/// oznake, ali i folder albuma — diskovi sa različitim podnaslovima u istom folderu
+/// albuma su jedan album. Naziv bez oznake diska ("Album A" / "Album B" u box set-u
+/// `CD1/`, `CD2/`) ostaje poseban album.
+pub fn group_keys(f: &AudioFile) -> Vec<String> {
     use crate::models::audio_file::{album_key, fold_artist_name};
+    use crate::models::disc_detect::album_disc_marker;
     let folder = || album_key(&f.path).to_string_lossy().to_string();
-    let album = f.album.as_deref().map(fold_artist_name).unwrap_or_default();
+    let title = f.album.as_deref().unwrap_or("");
+    let album = fold_artist_name(title);
     if album.is_empty() {
-        return format!("dir:{}", folder());
+        return vec![format!("dir:{}", folder())];
     }
     let by = f
         .album_artist
@@ -67,7 +76,17 @@ pub fn group_key(f: &AudioFile) -> String {
         .map(fold_artist_name)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(folder);
-    format!("{album}|{by}")
+    match album_disc_marker(title) {
+        Some((_, rest)) => {
+            let mut keys = vec![format!("discs:{}|{by}", folder())];
+            let rest = fold_artist_name(&rest);
+            if !rest.is_empty() {
+                keys.push(format!("{rest}|{by}"));
+            }
+            keys
+        }
+        None => vec![format!("{album}|{by}")],
+    }
 }
 
 impl Default for AlbumSession {
@@ -443,6 +462,52 @@ impl AlbumSession {
         self.update_dirty();
     }
 
+    /// Spaja albume u jedan (prvi po redu u listi) — npr. MusicBrainz "All Albums as
+    /// Discs": albumi su bili diskovi jednog izdanja. Omot: prvi album koji ga ima.
+    /// Revert vraća tagove, ali albumi ostaju spojeni.
+    pub fn merge_groups(&self, which: &HashSet<u32>) {
+        let imp = self.imp();
+        let order: Vec<u32> = self.groups().into_iter().map(|g| g.id).filter(|g| which.contains(g)).collect();
+        let Some((&target, others)) = order.split_first() else { return };
+        if others.is_empty() {
+            return;
+        }
+        for v in imp.group_of.borrow_mut().values_mut() {
+            if others.contains(v) {
+                *v = target;
+            }
+        }
+        {
+            let mut keys = imp.group_keys.borrow_mut();
+            for (g, _) in keys.iter_mut() {
+                if others.contains(g) {
+                    *g = target;
+                }
+            }
+            let mut seen = HashSet::new();
+            keys.retain(|k| seen.insert(k.clone()));
+        }
+        for map in [&imp.covers, &imp.saved_covers] {
+            let mut m = map.borrow_mut();
+            let cover = order.iter().filter_map(|g| m.get(g)).find(|c| c.is_some()).cloned();
+            for g in others {
+                m.remove(g);
+            }
+            match cover {
+                Some(c) => m.insert(target, c),
+                None => m.remove(&target),
+            };
+        }
+        if others.contains(&imp.active.get()) {
+            imp.active.set(target);
+        }
+        sort_files(&mut imp.files.borrow_mut());
+        self.emit_by_name::<()>("active-changed", &[]);
+        self.emit_by_name::<()>("cover-changed", &[]);
+        self.emit_by_name::<()>("files-changed", &[]);
+        self.update_dirty();
+    }
+
     // ── Interno ──────────────────────────────────────────────────────────────
 
     fn reset_groups(&self) {
@@ -464,16 +529,20 @@ impl AlbumSession {
             let mut keys = imp.group_keys.borrow_mut();
             let new: Vec<&AudioFile> = files.iter().filter(|f| !group_of.contains_key(&f.id)).collect();
             for f in new {
-                let key = group_key(f);
-                let g = match keys.iter().find(|(_, k)| *k == key) {
+                let mine = group_keys(f);
+                let g = match keys.iter().find(|(_, k)| mine.contains(k)) {
                     Some((g, _)) => *g,
                     None => {
                         let g = imp.next_group.get() + 1;
                         imp.next_group.set(g);
-                        keys.push((g, key));
                         g
                     }
                 };
+                for k in mine {
+                    if !keys.iter().any(|(kg, kk)| *kg == g && *kk == k) {
+                        keys.push((g, k));
+                    }
+                }
                 group_of.insert(f.id, g);
             }
         }
@@ -921,6 +990,57 @@ mod tests {
         s.add(vec![a, b, other]);
         assert_eq!(s.groups().len(), 2);
         assert_eq!(s.groups()[0].ids.len(), 2);
+    }
+
+    #[test]
+    fn disc_marked_titles_are_one_album() {
+        // Korisnikov slučaj: "CD1 - The Original Album" / "CD2 - Bonus material" u
+        // folderima istih imena = diskovi jednog albuma.
+        let mut a = track("Layla/CD1 - The Original Album", 1, "A");
+        a.album = Some("CD1 - The Original Album".into());
+        let mut b = track("Layla/CD2 - Bonus material", 1, "B");
+        b.album = Some("CD2 - Bonus material".into());
+        // "Live CD1" / "Live CD2" u različitim folderima — isti naziv bez oznake.
+        let mut c = track("Live A", 1, "C");
+        c.album = Some("Live CD1".into());
+        let mut d = track("Live B", 1, "D");
+        d.album = Some("Live (CD 2)".into());
+        // Box set: CD1/ i CD2/ sa pravim, različitim nazivima — ostaju dva albuma.
+        let mut e = track("Box/CD1", 1, "E");
+        e.album = Some("Album A".into());
+        let mut f = track("Box/CD2", 1, "F");
+        f.album = Some("Album B".into());
+        let s = AlbumSession::new();
+        s.add(vec![a.clone(), b.clone(), c.clone(), d.clone(), e.clone(), f.clone()]);
+        let g = |x: &AudioFile| s.group_of(x.id).unwrap();
+        assert_eq!(g(&a), g(&b));
+        assert_eq!(g(&c), g(&d));
+        assert_ne!(g(&a), g(&c));
+        assert_ne!(g(&e), g(&f));
+        assert_eq!(s.groups().len(), 4);
+    }
+
+    #[test]
+    fn merged_albums_keep_one_cover() {
+        let mut a = track("m1", 1, "A");
+        a.album = Some("One".into());
+        let mut b = track("m2", 1, "B");
+        b.album = Some("Two".into());
+        let (a_id, b_id) = (a.id, b.id);
+        let s = AlbumSession::new();
+        s.add(vec![a, b]);
+        let (ga, gb) = (s.group_of(a_id).unwrap(), s.group_of(b_id).unwrap());
+        s.set_active_group(gb);
+        s.set_cover(PathBuf::from("/nonexistent/b.jpg"));
+        s.merge_groups(&[ga, gb].into_iter().collect());
+        assert_eq!(s.groups().len(), 1);
+        assert_eq!(s.group_of(b_id), Some(ga));
+        assert_eq!(s.active_group(), ga);
+        assert_eq!(s.cover(), CoverSource::Staged(PathBuf::from("/nonexistent/b.jpg")));
+        assert!(s.is_dirty());
+        s.revert();
+        assert_eq!(s.groups().len(), 1);
+        assert!(!s.is_dirty());
     }
 
     #[test]

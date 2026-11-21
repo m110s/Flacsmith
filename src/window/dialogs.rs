@@ -619,19 +619,31 @@ impl FlacsmithWindow {
     }
 
     /// Delovi liste za MusicBrainz (zamrznuti po id-evima numera). Više albuma → po
-    /// albumu (bez "All": izdanje je uvek jedan album); diskovi jednog albuma →
-    /// "All Discs" (izdanje sa više diskova) pa disk po disk. Jedan deo → jedan element.
+    /// albumu, pa "All Albums as Discs" (albumi su diskovi jednog izdanja; NE "All
+    /// Albums" — izdanje je uvek jedan album); diskovi jednog albuma → "All Discs"
+    /// (izdanje sa više diskova) pa disk po disk. Jedan deo → jedan element.
     fn mb_parts(&self) -> Vec<imp::MbPart> {
         use crate::models::album_parts::{disc_parts, Part};
         let (albums, _) = self.album_choices();
         if albums.len() > 1 {
+            // Na kraju: svi albumi kao diskovi jednog izdanja (npr. "CD1 - The Original
+            // Album" / "CD2 - Bonus material" su prepoznati kao dva albuma).
+            let all: std::collections::HashSet<u64> =
+                albums.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
             return albums
                 .into_iter()
                 .map(|(label, ids)| imp::MbPart {
                     label: std::cell::RefCell::new(label),
                     is_album: true,
                     ids: Some(ids.into_iter().collect()),
+                    as_discs: false,
                 })
+                .chain(std::iter::once(imp::MbPart {
+                    label: std::cell::RefCell::new("All Albums as Discs".into()),
+                    is_album: false,
+                    ids: Some(all),
+                    as_discs: true,
+                }))
                 .collect();
         }
         let files = self.imp().session.files();
@@ -642,10 +654,11 @@ impl FlacsmithWindow {
                 is_album: false,
                 ids: (*p != Part::All)
                     .then(|| files.iter().filter(|f| p.contains(f)).map(|f| f.id).collect()),
+                as_discs: false,
             })
             .collect();
         if out.is_empty() {
-            vec![imp::MbPart { label: Default::default(), is_album: false, ids: None }]
+            vec![imp::MbPart { label: Default::default(), is_album: false, ids: None, as_discs: false }]
         } else {
             out
         }
@@ -702,6 +715,9 @@ impl FlacsmithWindow {
                 let Some(i) = (0..model.n_items()).find(|i| model.item(*i).as_ref() == Some(&item)) else {
                     return String::new();
                 };
+                if let Some(p) = parts_c.get(i as usize).filter(|p| p.as_discs) {
+                    return super::mb_dialog::albums_summary(&window.mb_albums_of(p));
+                }
                 let ids = parts_c.get(i as usize).and_then(|p| p.ids.clone());
                 let files: Vec<crate::models::AudioFile> = window
                     .imp()

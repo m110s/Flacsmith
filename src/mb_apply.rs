@@ -191,6 +191,107 @@ pub fn apply_release(
     }
 }
 
+/// "All Albums as Discs" (lista je prepoznata kao više albuma, a izdanje je jedno sa
+/// više diskova): disk izdanja za svaki naš album, redom kao `albums`. Pravila:
+/// 1. broj diska iz taga/foldera — svaki album ima jedan, međusobno različiti;
+/// 2. broj numera — svaki album ima tačno jedan disk izdanja sa istim brojem numera;
+/// 3. naslovi numera (`tracks`, kad su poznati) — disk sa najviše istih naslova;
+/// 4. redosled u listi — kad se broj numera slaže disk po disk.
+///
+/// `None` = ne zna se koji album je koji disk (ili izdanje ima manje diskova).
+pub fn albums_as_discs(
+    albums: &[Vec<AudioFile>],
+    disc_tracks: &[u32],
+    tracks: &[crate::musicbrainz::MbTrack],
+) -> Option<Vec<u32>> {
+    let n = disc_tracks.len() as u32;
+    if albums.len() < 2 || (albums.len() as u32) > n {
+        return None;
+    }
+    let valid = |v: Vec<Option<u32>>| -> Option<Vec<u32>> {
+        let mut seen = std::collections::HashSet::new();
+        v.into_iter()
+            .map(|d| d.filter(|d| (1..=n).contains(d) && seen.insert(*d)))
+            .collect()
+    };
+    // 1. Broj diska iz taga / foldera.
+    let tagged = albums
+        .iter()
+        .map(|a| {
+            let discs: std::collections::BTreeSet<Option<u32>> = a.iter().map(|f| f.disc_number).collect();
+            match discs.into_iter().collect::<Vec<_>>().as_slice() {
+                [Some(d)] => Some(*d),
+                _ => None,
+            }
+        })
+        .collect();
+    if let Some(v) = valid(tagged) {
+        return Some(v);
+    }
+    // 2. Jedini disk sa istim brojem numera.
+    let by_count = albums
+        .iter()
+        .map(|a| {
+            let hits: Vec<u32> = (1..=n).filter(|d| disc_tracks[*d as usize - 1] as usize == a.len()).collect();
+            match hits.as_slice() {
+                [d] => Some(*d),
+                _ => None,
+            }
+        })
+        .collect();
+    if let Some(v) = valid(by_count) {
+        return Some(v);
+    }
+    // 3. Naslovi numera.
+    if !tracks.is_empty() {
+        use crate::models::album_parts::title_hits;
+        let by_titles = albums
+            .iter()
+            .map(|a| {
+                let hits: Vec<(usize, u32)> = (1..=n)
+                    .map(|d| {
+                        let titles: Vec<String> =
+                            tracks.iter().filter(|t| t.disc == d).map(|t| t.title.clone()).collect();
+                        (title_hits(a.iter(), &titles), d)
+                    })
+                    .collect();
+                let best = hits.iter().map(|(h, _)| *h).max().unwrap_or(0);
+                let top: Vec<u32> = hits.iter().filter(|(h, _)| *h == best).map(|(_, d)| *d).collect();
+                (best > 0 && top.len() == 1).then(|| top[0])
+            })
+            .collect();
+        if let Some(v) = valid(by_titles) {
+            return Some(v);
+        }
+    }
+    // 4. Redosled u listi, ako se broj numera slaže disk po disk.
+    albums
+        .iter()
+        .enumerate()
+        .all(|(i, a)| disc_tracks[i] as usize == a.len())
+        .then(|| (1..=albums.len() as u32).collect())
+}
+
+/// Numere albuma kao diskovi izdanja (`discs` iz `albums_as_discs`), spremne za
+/// `apply_release`: dobijaju broj diska, a naziv albuma, ukupno numera i ukupno
+/// diskova se brišu — popune se iz izdanja i uz "Only Fill Empty Tags" (inače bi
+/// albumi ostali sa starim, različitim nazivima i ne bi postali jedan album).
+pub fn as_discs(albums: &[Vec<AudioFile>], discs: &[u32]) -> Vec<AudioFile> {
+    albums
+        .iter()
+        .zip(discs)
+        .flat_map(|(a, d)| {
+            a.iter().cloned().map(move |mut f| {
+                f.disc_number = Some(*d);
+                f.album = None;
+                f.total_tracks = None;
+                f.disc_total = None;
+                f
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +405,55 @@ mod tests {
         // Album-level tagovi se i dalje popune.
         assert!(files.iter().all(|f| f.album.as_deref() == Some("Album")));
         assert!(files.iter().all(|f| f.disc_number.is_none()));
+    }
+
+    #[test]
+    fn albums_become_discs_of_one_release() {
+        // Korisnikov slučaj: CD1 / CD2 prepoznati kao dva albuma ("CD1 - The Original
+        // Album" / "CD2 - Bonus material"), izdanje je jedno sa 2 diska.
+        let d = two_discs();
+        let album = |disc: Option<u32>, name: &str| -> Vec<AudioFile> {
+            (1..=3)
+                .map(|n| {
+                    let mut f = track(n, disc);
+                    f.id += 1000 * name.len() as u64;
+                    f.album = Some(name.into());
+                    f.total_tracks = Some(14);
+                    f
+                })
+                .collect()
+        };
+        // 1. Diskovi iz taga / foldera (obrnut redosled u listi ne smeta).
+        let albums = vec![album(Some(2), "CD2 - Bonus"), album(Some(1), "CD1 - Original")];
+        let discs = albums_as_discs(&albums, &d.release.disc_tracks, &[]).unwrap();
+        assert_eq!(discs, [2, 1]);
+        let mut files = as_discs(&albums, &discs);
+        apply_release(&mut files, &d, true, true);
+        assert!(files.iter().all(|f| f.album.as_deref() == Some("Album")
+            && f.total_tracks == Some(3)
+            && f.disc_total == Some(2)));
+        assert_eq!(titles(&files), ["D2-T1", "D2-T2", "D2-T3", "D1-T1", "D1-T2", "D1-T3"]);
+
+        // 3. Bez broja diska, isti broj numera → po naslovima.
+        let mut a = album(None, "x");
+        let mut b = album(None, "yy");
+        for (i, f) in b.iter_mut().enumerate() {
+            f.title = Some(format!("d1-t{}", i + 1));
+        }
+        for (i, f) in a.iter_mut().enumerate() {
+            f.title = Some(format!("D2 T{}", i + 1));
+        }
+        let albums = vec![a, b];
+        assert_eq!(albums_as_discs(&albums, &d.release.disc_tracks, &d.tracks), Some(vec![2, 1]));
+        // Bez naslova izdanja → redosled u listi (broj numera se slaže disk po disk).
+        assert_eq!(albums_as_discs(&albums, &d.release.disc_tracks, &[]), Some(vec![1, 2]));
+
+        // 2. Po broju numera: 3 + 2.
+        let short: Vec<AudioFile> = album(None, "z").into_iter().take(2).collect();
+        assert_eq!(albums_as_discs(&[short.clone(), album(None, "w")], &[3, 2], &[]), Some(vec![2, 1]));
+        // Izdanje sa jednim diskom ili bez slaganja → ne zna se.
+        assert_eq!(albums_as_discs(&[short.clone(), album(None, "w")], &[5], &[]), None);
+        assert_eq!(albums_as_discs(&[short.clone(), short], &[3, 3], &[]), None);
     }
 
     #[test]

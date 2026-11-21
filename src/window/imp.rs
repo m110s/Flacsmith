@@ -64,6 +64,9 @@ pub struct MbPart {
     pub is_album: bool,
     /// `None` = ceo album ("All Discs").
     pub ids: Option<std::collections::HashSet<u64>>,
+    /// "All Albums as Discs": svi albumi liste su diskovi JEDNOG izdanja (album →
+    /// disk po `mb_apply::albums_as_discs`); posle Apply-a postaju jedan album.
+    pub as_discs: bool,
 }
 
 /// Widgeti Rename Files dijaloga (preimenovanje fajlova po tag patternu).

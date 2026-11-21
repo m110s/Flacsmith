@@ -158,6 +158,68 @@ pub fn disc_infos(files: &[AudioFile], order: &[PathBuf]) -> Vec<DiscInfo> {
         .collect()
 }
 
+/// Oznaka diska ("CD1", "Disc 2", "disk_3", "CD-4") koja počinje na `i` (na granici reči):
+/// broj diska i pozicija iza cifara. Iza cifara ne sme slovo/cifra ("CD1x" ne).
+fn disc_marker_at(chars: &[char], i: usize) -> Option<(u32, usize)> {
+    if i > 0 && chars[i - 1].is_alphanumeric() {
+        return None;
+    }
+    let head: String = chars[i..].iter().take(4).collect::<String>().to_ascii_lowercase();
+    let word = ["disc", "disk", "cd"].into_iter().find(|w| head.starts_with(w))?;
+    let mut j = i + word.len();
+    while j < chars.len() && matches!(chars[j], ' ' | '_' | '.' | '-') {
+        j += 1;
+    }
+    let start = j;
+    while j < chars.len() && chars[j].is_ascii_digit() {
+        j += 1;
+    }
+    if j == start || j - start > 2 || chars.get(j).is_some_and(|c| c.is_alphanumeric()) {
+        return None;
+    }
+    let n: u32 = chars[start..j].iter().collect::<String>().parse().ok()?;
+    (n > 0).then_some((n, j))
+}
+
+fn is_title_sep(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '-' | '–' | '—' | ':' | '_' | '.' | ',' | '|' | '/' | '~')
+}
+
+/// Oznaka diska na POČETKU teksta ("CD1 - The Original Album", "[Disc 2] Bonus",
+/// "CD2") → (broj, ostatak bez razdvajača). Za imena foldera i naziv albuma.
+pub fn leading_disc_marker(text: &str) -> Option<(u32, String)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() && (chars[i].is_whitespace() || matches!(chars[i], '(' | '[' | '{')) {
+        i += 1;
+    }
+    let (n, mut end) = disc_marker_at(&chars, i)?;
+    while end < chars.len() && matches!(chars[end], ')' | ']' | '}') {
+        end += 1;
+    }
+    let rest: String = chars[end..].iter().collect();
+    Some((n, rest.trim_matches(is_title_sep).to_string()))
+}
+
+/// Oznaka diska na početku ili na KRAJU naziva albuma: "CD1 - The Original Album",
+/// "Layla CD2", "Layla (Disc 1)", "Layla - Disc 2" → (broj, naziv bez oznake).
+/// "Part I/II", "priča prva" nisu oznaka diska (to su posebni albumi).
+pub fn album_disc_marker(title: &str) -> Option<(u32, String)> {
+    if let Some(found) = leading_disc_marker(title) {
+        return Some(found);
+    }
+    let chars: Vec<char> = title.chars().collect();
+    (0..chars.len()).rev().find_map(|i| {
+        let (n, end) = disc_marker_at(&chars, i)?;
+        if !chars[end..].iter().all(|c| c.is_whitespace() || matches!(c, ')' | ']' | '}')) {
+            return None;
+        }
+        let rest: String = chars[..i].iter().collect();
+        let rest = rest.trim_end_matches(|c: char| is_title_sep(c) || matches!(c, '(' | '[' | '{'));
+        Some((n, rest.trim().to_string()))
+    })
+}
+
 const DISC: [&str; 5] = ["cd", "cds", "disc", "disk", "disque"];
 
 /// Tekst se završava rečju za disk ("Opera (Disc " → da).
@@ -374,6 +436,25 @@ mod tests {
         assert!(f.iter().all(|x| x.disc_number.is_none() && x.album.as_deref() != Some("Novogodišnji koncert")));
         let mut f = album(("x", "Opera Part I"), ("y", "Opera Part II"));
         assert_eq!(assign_cue_discs(&mut f), CueDiscs::SeparateAlbums(2));
+    }
+
+    #[test]
+    fn disc_marker_in_album_title() {
+        let m = |s: &str| album_disc_marker(s).map(|(n, r)| (n, r));
+        assert_eq!(m("CD1 - The Original Album"), Some((1, "The Original Album".into())));
+        assert_eq!(m("CD2 - Bonus material"), Some((2, "Bonus material".into())));
+        assert_eq!(m("[Disc 2] Bonus"), Some((2, "Bonus".into())));
+        assert_eq!(m("Layla CD2"), Some((2, "Layla".into())));
+        assert_eq!(m("Layla (Disc 1)"), Some((1, "Layla".into())));
+        assert_eq!(m("Layla - disk_3"), Some((3, "Layla".into())));
+        assert_eq!(m("CD1"), Some((1, String::new())));
+        assert_eq!(m("Disco Inferno"), None);
+        assert_eq!(m("Abacd 2"), None);
+        assert_eq!(m("CD Singles"), None);
+        assert_eq!(m("Opera Part II"), None);
+        assert_eq!(m("Novogodišnji koncert, priča prva"), None);
+        assert_eq!(m("Live CD1 Bonus"), None);
+        assert_eq!(m("CD0"), None);
     }
 
     #[test]
