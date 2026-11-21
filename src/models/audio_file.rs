@@ -395,19 +395,25 @@ impl AudioFile {
         }
     }
 
-    /// Osnova imena izlaznog fajla (bez ekstenzije), očišćena za fajl-sistem. Izlaz ide
-    /// u folder izvora, pa običan fajl zadržava svoje ime (CD1/ i CD2/ su već odvojeni).
-    /// CUE numera: "NN - Naslov"; na albumu sa više diskova prefiks "D-", jer CUE-ovi
-    /// dva diska u istom folderu daju iste "01 - …".
+    /// Folder izlaznog fajla: folder izvora. Izuzetak: CUE image-i više diskova u
+    /// ISTOM folderu (npr. dva `.wv` + `.cue`) → `CD1/`, `CD2/`… pored njih, da diskovi
+    /// budu odvojeni kao kod klasičnog albuma sa više diskova.
+    pub fn output_dir(&self) -> PathBuf {
+        let dir = self.path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        match (&self.cue_track, self.disc_number, self.disc_total) {
+            (Some(_), Some(d), Some(total)) if total > 1 && disc_folder_number(&dir).is_none() => {
+                dir.join(format!("CD{d}"))
+            }
+            _ => dir,
+        }
+    }
+
+    /// Osnova imena izlaznog fajla (bez ekstenzije), očišćena za fajl-sistem. Običan
+    /// fajl zadržava svoje ime; CUE numera dobija "NN - Naslov" (diskove razdvaja
+    /// `output_dir`).
     pub fn output_stem(&self) -> String {
         if let Some(t) = &self.cue_track {
-            // Disk-folder (CD1/, CD2/) već razdvaja diskove — prefiks ne treba.
-            let in_disc_folder = self.path.parent().and_then(disc_folder_number).is_some();
-            let disc_prefix = match (self.disc_total, self.disc_number) {
-                (Some(total), Some(disc)) if total > 1 && !in_disc_folder => format!("{}-", disc),
-                _ => String::new(),
-            };
-            format!("{}{:02} - {}", disc_prefix, t.number, sanitize_filename(&t.title))
+            format!("{:02} - {}", t.number, sanitize_filename(&t.title))
         } else {
             self.path
                 .file_stem()
@@ -689,6 +695,35 @@ mod album_key_tests {
         // "CD Singles" / "Discography" nisu diskovi
         assert_eq!(album_key(Path::new("/m/CD Singles/01.flac")), PathBuf::from("/m/CD Singles"));
         assert_eq!(album_key(Path::new("/m/Discography/01.flac")), PathBuf::from("/m/Discography"));
+    }
+
+    #[test]
+    fn cue_discs_convert_into_cd_folders() {
+        let mut f = file_at(PathBuf::from("/m/Album/Disk prva.wv"));
+        f.cue_track = Some(crate::models::cue_sheet::CueTrack {
+            number: 3,
+            title: "Naslov: tri".into(),
+            performer: None,
+            start_ms: 0,
+            end_ms: None,
+            file: None,
+            cue_path: None,
+        });
+        // Jedan disk: izlaz pored izvora.
+        assert_eq!(f.output_dir(), PathBuf::from("/m/Album"));
+        assert_eq!(f.output_stem(), "03 - Naslov- tri");
+        // Više diskova u istom folderu → CD2/.
+        f.disc_number = Some(2);
+        f.disc_total = Some(2);
+        assert_eq!(f.output_dir(), PathBuf::from("/m/Album/CD2"));
+        // Već u disk-folderu → ostaje tu.
+        f.path = PathBuf::from("/m/Album/CD2/x.wv");
+        assert_eq!(f.output_dir(), PathBuf::from("/m/Album/CD2"));
+        // Običan fajl (ne CUE) nikad ne menja folder.
+        let mut g = file_at(PathBuf::from("/m/Album/01.flac"));
+        g.disc_number = Some(2);
+        g.disc_total = Some(2);
+        assert_eq!(g.output_dir(), PathBuf::from("/m/Album"));
     }
 
     #[test]

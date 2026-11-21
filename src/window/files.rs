@@ -406,11 +406,12 @@ impl FlacsmithWindow {
         let imp = self.imp();
         imp.dir_monitors.borrow_mut().clear();
 
-        // Jedinstveni roditeljski folderi učitanih fajlova.
+        // Jedinstveni roditeljski folderi učitanih fajlova + folder albuma (iznad
+        // `CD1/`, `CD2/` — tu je `Original/`, pa kanta prati njegovo brisanje).
         let mut dirs: Vec<PathBuf> = Vec::new();
         for af in imp.session.files().iter() {
-            if let Some(parent) = af.path.parent() {
-                let p = parent.to_path_buf();
+            let album = crate::models::audio_file::album_key(&af.path);
+            for p in [af.path.parent().map(PathBuf::from), Some(album)].into_iter().flatten() {
                 if !dirs.contains(&p) {
                     dirs.push(p);
                 }

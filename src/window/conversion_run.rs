@@ -69,6 +69,27 @@ impl FlacsmithWindow {
             }
         }
 
+        // Izlazni fajlovi ne smeju da pregaze postojeće (osim izvora, koji se pre
+        // konverzije premeštaju u `Original/`) ni jedan drugi.
+        {
+            let sources: HashSet<&Path> = selected.iter().map(|f| f.path.as_path()).collect();
+            let mut outputs: HashSet<PathBuf> = HashSet::new();
+            for af in &selected {
+                let out = af.output_dir().join(format!("{}.{}", af.output_stem(), ext));
+                let taken = (out.exists() && !sources.contains(out.as_path())) || !outputs.insert(out.clone());
+                if taken {
+                    self.set_converting(false);
+                    let toast = adw::Toast::new(&format!(
+                        "“{}” already exists — move or rename it before converting.",
+                        out.strip_prefix(af.path.parent().unwrap_or(Path::new("."))).unwrap_or(&out).display()
+                    ));
+                    toast.set_timeout(6);
+                    imp.toast_overlay.add_toast(toast);
+                    return;
+                }
+            }
+        }
+
         // Putanje nekonvertovanih fajlova (nečekirani / već u formatu) — vraćaju se u
         // listu posle konverzije: album ostaje ceo (npr. CD1 već FLAC, konvertuje se CD2).
         let selected_ids: HashSet<u64> = selected.iter().map(|f| f.id).collect();
@@ -92,7 +113,12 @@ impl FlacsmithWindow {
 
         'outer: for af in selected {
             let root = af.path.parent().unwrap_or(Path::new(".")).to_path_buf();
-            let output = root.join(format!("{}.{}", af.output_stem(), ext));
+            let out_dir = af.output_dir();
+            if let Err(e) = std::fs::create_dir_all(&out_dir) {
+                move_error = Some(format!("Failed to create {}: {}", out_dir.display(), e));
+                break 'outer;
+            }
+            let output = out_dir.join(format!("{}.{}", af.output_stem(), ext));
 
             let new_path = if let Some(p) = moved.get(&af.path) {
                 p.clone()
@@ -268,7 +294,13 @@ impl FlacsmithWindow {
     pub(super) fn original_dirs(&self) -> Vec<PathBuf> {
         let mut dirs: Vec<PathBuf> = Vec::new();
         for f in self.imp().session.files().iter() {
-            if let Some(d) = f.path.parent().map(|p| p.join("Original")) {
+            // Pored fajla, ili u folderu albuma (konverzija CUE diskova u `CD1/`, `CD2/`
+            // ostavlja originale u `Album/Original/`).
+            let candidates = [
+                f.path.parent().map(|p| p.join("Original")),
+                Some(crate::models::audio_file::album_key(&f.path).join("Original")),
+            ];
+            for d in candidates.into_iter().flatten() {
                 if !dirs.contains(&d) && d.is_dir() {
                     dirs.push(d);
                 }
