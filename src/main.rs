@@ -1,6 +1,7 @@
 mod album_session;
 mod application;
 mod config;
+mod filename_tags;
 mod conversion;
 mod mb_apply;
 mod models;
