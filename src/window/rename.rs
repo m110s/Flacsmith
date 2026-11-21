@@ -113,6 +113,7 @@ impl FlacsmithWindow {
 
     /// Preimenuje sve učitane fajlove prema odabranom patternu.
     pub(super) fn rename_files(&self) {
+        self.player_stop();
         let imp = self.imp();
         let fe = match imp.file_editor.borrow().clone() {
             Some(fe) => fe,

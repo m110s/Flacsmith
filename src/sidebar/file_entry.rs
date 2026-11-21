@@ -23,6 +23,9 @@ mod imp {
         pub kind: Cell<FileKind>,
         /// Prigušen prikaz (npr. `Original/` — originali posle konverzije)
         pub dimmed: Cell<bool>,
+        /// Rezultat pretrage: folder stavke u odnosu na folder pretrage
+        /// ("Album › CD1"); prazno u običnom prikazu foldera.
+        pub location: RefCell<String>,
     }
 
     impl Default for FileEntry {
@@ -35,6 +38,7 @@ mod imp {
                 is_directory: Cell::new(false),
                 kind: Cell::new(FileKind::Other),
                 dimmed: Cell::new(false),
+                location: RefCell::default(),
             }
         }
     }
@@ -95,5 +99,11 @@ impl FileEntry {
     }
     pub fn dimmed(&self) -> bool {
         self.imp().dimmed.get()
+    }
+    pub fn location(&self) -> String {
+        self.imp().location.borrow().clone()
+    }
+    pub fn set_location(&self, location: &str) {
+        *self.imp().location.borrow_mut() = location.to_string();
     }
 }

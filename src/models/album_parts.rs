@@ -86,26 +86,14 @@ pub fn parts(files: &[AudioFile], with_discs: bool) -> Vec<Part> {
     Vec::new()
 }
 
-/// Deo koji najbolje odgovara listi naslova (npr. numere MusicBrainz izdanja): najviše
-/// istih naslova (bez obzira na velika slova, dijakritike i interpunkciju). `None` ako
-/// se nijedan naslov ne poklapa.
-pub fn best_part_for_titles(files: &[AudioFile], parts: &[Part], titles: &[String]) -> Option<Part> {
+/// Koliko numera ima naslov iz liste (npr. numere MusicBrainz izdanja), bez obzira na
+/// velika slova, dijakritike i interpunkciju — po tome se bira deo albuma za izdanje.
+pub fn title_hits<'a>(files: impl Iterator<Item = &'a AudioFile>, titles: &[String]) -> usize {
     let fold = |s: &str| super::audio_file::fold_artist_name(s);
     let wanted: std::collections::HashSet<String> = titles.iter().map(|t| fold(t)).collect();
-    parts
-        .iter()
-        .filter(|p| **p != Part::All)
-        .map(|p| {
-            let hits = files
-                .iter()
-                .filter(|f| p.contains(f))
-                .filter(|f| f.title.as_deref().is_some_and(|t| wanted.contains(&fold(t))))
-                .count();
-            (hits, p)
-        })
-        .filter(|(hits, _)| *hits > 0)
-        .max_by_key(|(hits, _)| *hits)
-        .map(|(_, p)| p.clone())
+    files
+        .filter(|f| f.title.as_deref().is_some_and(|t| wanted.contains(&fold(t))))
+        .count()
 }
 
 #[cfg(test)]
@@ -154,8 +142,9 @@ mod tests {
         assert_eq!(p.len(), 3);
         assert_eq!(p[1], Part::Album("Novogodišnji koncert, priča prva".into()));
         // MB izdanje "priča druga" → taj album, po naslovima numera.
-        let best = best_part_for_titles(&files, &p, &["Ne lomite mi bagrenja".into()]);
-        assert_eq!(best, Some(Part::Album("Novogodišnji koncert priča druga".into())));
+        let titles = ["ne lomite mi bagrenja!".to_string()];
+        assert_eq!(title_hits(files.iter().filter(|f| p[2].contains(f)), &titles), 1);
+        assert_eq!(title_hits(files.iter().filter(|f| p[1].contains(f)), &titles), 0);
     }
 
     #[test]

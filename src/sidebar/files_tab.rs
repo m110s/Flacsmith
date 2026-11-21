@@ -40,8 +40,9 @@ pub fn create_files_tab(
     browser_frame.set_margin_top(6);
     browser_frame.set_margin_bottom(6);
 
-    let (browser_header, breadcrumb_label) = create_browser_header();
-    let browser = FileBrowser::new(window, toast_overlay, breadcrumb_label, start);
+    let header = create_browser_header();
+    let browser = FileBrowser::new(window, toast_overlay, &header, start);
+    let browser_header = header.stack.clone();
 
     let browser_box = GtkBox::new(Orientation::Vertical, 0);
     browser_box.append(&browser_header);
@@ -102,8 +103,17 @@ pub fn create_files_tab(
     FilesTab { widget: main_container, browser, bookmarks }
 }
 
+/// Zaglavlje explorera: "path" (ikonica + putanja) ↔ "search" (polje za pretragu +
+/// broj rezultata) — kao Nautilus, kucanje u exploreru zameni putanju poljem.
+pub struct BrowserHeader {
+    pub stack: gtk::Stack,
+    pub breadcrumb: Label,
+    pub search_entry: gtk::SearchEntry,
+    pub search_status: Label,
+}
+
 /// Zaglavlje: ikonica + putanja. Osvežavanje je automatsko (file monitor), F5 i dalje radi.
-fn create_browser_header() -> (GtkBox, Label) {
+fn create_browser_header() -> BrowserHeader {
     // Ista visina kao zaglavlje Bookmarks kartice (6 + 34 + 6 = 46 px) — da diše
     // i da obe kartice izgledaju isto.
     let header_box = GtkBox::new(Orientation::Horizontal, 8);
@@ -125,7 +135,31 @@ fn create_browser_header() -> (GtkBox, Label) {
     header_box.append(&folder_icon);
     header_box.append(&breadcrumb_label);
 
-    (header_box, breadcrumb_label)
+    // Pretraga: isto mesto, ista visina.
+    let search_box = GtkBox::new(Orientation::Horizontal, 8);
+    search_box.set_margin_top(6);
+    search_box.set_margin_bottom(6);
+    search_box.set_margin_start(8);
+    search_box.set_margin_end(8);
+    search_box.set_height_request(34);
+    let search_entry = gtk::SearchEntry::new();
+    search_entry.set_hexpand(true);
+    search_entry.set_valign(gtk::Align::Center);
+    let search_status = Label::new(None);
+    search_status.add_css_class("dim-label");
+    search_status.add_css_class("caption");
+    search_status.add_css_class("numeric");
+    search_box.append(&search_entry);
+    search_box.append(&search_status);
+
+    let stack = gtk::Stack::new();
+    stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+    stack.set_transition_duration(120);
+    stack.add_named(&header_box, Some("path"));
+    stack.add_named(&search_box, Some("search"));
+    stack.set_visible_child_name("path");
+
+    BrowserHeader { stack, breadcrumb: breadcrumb_label, search_entry, search_status }
 }
 
 fn create_bookmarks_header_with_button() -> (GtkBox, Button) {

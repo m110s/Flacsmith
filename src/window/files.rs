@@ -569,7 +569,7 @@ impl FlacsmithWindow {
     /// više izabranih → dodaj u listu; dvoklik na sliku → omot.
     pub(super) fn setup_files_tab(&self) {
         let imp = self.imp();
-        let start = AppSettings::load().browser_path.map(PathBuf::from);
+        let start = AppSettings::load().startup_folder();
         let tab = crate::sidebar::create_files_tab(self, &imp.toast_overlay, start);
         imp.files_tab_box.append(&tab.widget);
 

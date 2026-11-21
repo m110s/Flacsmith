@@ -109,6 +109,17 @@ impl FlacsmithWindow {
         primary: &str,
         page: &impl IsA<gtk::Widget>,
     ) -> (adw::Dialog, gtk::Button) {
+        let (dialog, ok, _) = self.tool_dialog_with_cancel(title, primary, page);
+        (dialog, ok)
+    }
+
+    /// Kao `tool_dialog`, uz Cancel dugme (MusicBrainz ga menja u "Close").
+    fn tool_dialog_with_cancel(
+        &self,
+        title: &str,
+        primary: &str,
+        page: &impl IsA<gtk::Widget>,
+    ) -> (adw::Dialog, gtk::Button, gtk::Button) {
         let dialog = adw::Dialog::new();
         dialog.set_title(title);
         let (w, h) = self.dialog_size();
@@ -136,7 +147,7 @@ impl FlacsmithWindow {
         toolbar.set_content(Some(page));
         dialog.set_child(Some(&toolbar));
         dialog.set_default_widget(Some(&ok));
-        (dialog, ok)
+        (dialog, ok, cancel)
     }
 
     // ── Edit Album… ──────────────────────────────────────────────────────────
@@ -467,6 +478,30 @@ impl FlacsmithWindow {
         album_row.set_title("Album");
         let artist_row = adw::EntryRow::new();
         artist_row.set_title("Artist");
+
+        // "Your Album" — prvi red: naš album za poređenje sa izdanjima. Više albuma /
+        // diskova u listi → izbor dela na koji se izdanje primenjuje (✓ = urađen).
+        let parts = std::rc::Rc::new(self.mb_parts());
+        let parts_done = std::rc::Rc::new(std::cell::RefCell::new(vec![false; parts.len()]));
+        let (ours, part_combo, part_ok) = if parts.len() > 1 {
+            let (row, ok) = self.mb_part_combo(&parts, &parts_done);
+            (None, Some(row), Some(ok))
+        } else {
+            // Samo prikaz, isti izgled kao polja ispod (mali natpis, vrednost ispod).
+            let ours = adw::ActionRow::new();
+            ours.set_use_markup(false);
+            ours.add_css_class("property");
+            ours.set_title("Your Album");
+            (Some(ours), None, None)
+        };
+        if let Some(r) = &ours {
+            single_line_subtitle(r.upcast_ref());
+            search_group.add(r);
+        }
+        if let Some(r) = &part_combo {
+            single_line_subtitle(r.upcast_ref());
+            search_group.add(r);
+        }
         search_group.add(&album_row);
         search_group.add(&artist_row);
 
@@ -479,8 +514,6 @@ impl FlacsmithWindow {
         titles_switch.set_title("Set Track Titles");
         titles_switch.set_subtitle("Match titles by track number");
         titles_switch.set_active(settings.mb_set_track_titles);
-        // Više albuma / diskova: izdanje ide na jedan deo (bira se i sam, po naslovima).
-        let part_combo = self.part_combo_row(&opts_group, true, "Apply To");
         opts_group.add(&only_empty_switch);
         opts_group.add(&titles_switch);
         only_empty_switch.connect_active_notify(|sw| {
@@ -493,14 +526,6 @@ impl FlacsmithWindow {
             s.mb_set_track_titles = sw.is_active();
             let _ = s.save();
         });
-
-        // Naš album (za poređenje sa izdanjima) — treći red pretrage, samo prikaz,
-        // isti izgled kao polja iznad (mali natpis, vrednost ispod).
-        let ours = adw::ActionRow::new();
-        ours.set_use_markup(false);
-        ours.add_css_class("property");
-        ours.set_title("Your Album");
-        search_group.add(&ours);
 
         // Izdanja: okvir sa unutrašnjim skrolom; status ispod naslova.
         let (page, results_list, _, section) =
@@ -515,7 +540,8 @@ impl FlacsmithWindow {
         // Jedan klik bira izdanje; dvoklik (ili dugme oka) otvara pregled.
         results_list.set_activate_on_single_click(false);
 
-        let (dialog, apply_btn) = self.tool_dialog("MusicBrainz", "_Apply", &page);
+        let (dialog, apply_btn, cancel_btn) =
+            self.tool_dialog_with_cancel("MusicBrainz", "_Apply", &page);
         apply_btn.set_sensitive(false);
         // Enter u poljima pokreće pretragu, ne Apply.
         dialog.set_default_widget(None::<&gtk::Widget>);
@@ -532,9 +558,13 @@ impl FlacsmithWindow {
             apply_btn: apply_btn.clone(),
             ours_row: ours,
             part_combo: part_combo.clone(),
+            part_ok,
+            parts,
+            parts_done,
+            cancel_btn,
         }));
         self.mb_prefill();
-        if let Some((row, _)) = &part_combo {
+        if let Some(row) = &part_combo {
             row.connect_selected_notify(glib::clone!(
                 #[weak(rename_to = window)]
                 self,
@@ -574,6 +604,31 @@ impl FlacsmithWindow {
         dialog.present(Some(self));
     }
 
+    /// Delovi albuma za MusicBrainz (zamrznuti po id-evima numera). Posebni albumi →
+    /// po albumu (bez "All": izdanje je uvek jedan album); diskovi jednog albuma →
+    /// "All Discs" (izdanje sa više diskova) pa disk po disk. Jedan deo → jedan element.
+    fn mb_parts(&self) -> Vec<imp::MbPart> {
+        use crate::models::album_parts::{parts, Part};
+        let files = self.imp().session.files();
+        let ps = parts(&files, true);
+        let multi_album = ps.iter().any(|p| matches!(p, Part::Album(_)));
+        let out: Vec<imp::MbPart> = ps
+            .iter()
+            .filter(|p| !(multi_album && **p == Part::All))
+            .map(|p| imp::MbPart {
+                label: std::cell::RefCell::new(if *p == Part::All { "All Discs".into() } else { p.label() }),
+                is_album: matches!(p, Part::Album(_)),
+                ids: (*p != Part::All)
+                    .then(|| files.iter().filter(|f| p.contains(f)).map(|f| f.id).collect()),
+            })
+            .collect();
+        if out.is_empty() {
+            vec![imp::MbPart { label: Default::default(), is_album: false, ids: None }]
+        } else {
+            out
+        }
+    }
+
     /// Zatvara otvoren dijalog alata (npr. kad album nestane).
     pub(super) fn close_tool_dialogs(&self) {
         let imp = self.imp();
@@ -589,5 +644,133 @@ impl FlacsmithWindow {
         for d in dialogs {
             d.close();
         }
+    }
+}
+
+impl FlacsmithWindow {
+    /// "Your Album" kao izbor dela: stavka = naziv dela, zelena ✓ ispred kad je deo urađen
+    /// (Adw sam stavlja svoju oznaku izbora na kraj stavke u listi). Posle izmene
+    /// `parts_done` stavku osvežiti (`StringList::splice` iste vrednosti).
+    fn mb_part_combo(
+        &self,
+        parts: &std::rc::Rc<Vec<imp::MbPart>>,
+        done: &std::rc::Rc<std::cell::RefCell<Vec<bool>>>,
+    ) -> (adw::ComboRow, gtk::Image) {
+        let labels: Vec<String> = parts.iter().map(|p| p.label.borrow().clone()).collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let row = adw::ComboRow::new();
+        row.set_title("Your Album");
+        // Kao ostala polja (`.property`): mali natpis, vrednost ispod — izabrani deo kao
+        // podnaslov ("naslov · izvođač · godina · N tracks"), bez vrednosti desno.
+        row.add_css_class("property");
+        row.set_use_subtitle(true);
+        let model = gtk::StringList::new(&labels);
+        row.set_model(Some(&model));
+        let window = self.downgrade();
+        let parts_c = parts.clone();
+        let model_w = model.downgrade();
+        row.set_expression(Some(gtk::ClosureExpression::with_callback(
+            gtk::Expression::NONE,
+            move |values: &[glib::Value]| -> String {
+                let item = values.first().and_then(|v| v.get::<glib::Object>().ok());
+                let (Some(window), Some(model), Some(item)) = (window.upgrade(), model_w.upgrade(), item)
+                else {
+                    return String::new();
+                };
+                let Some(i) = (0..model.n_items()).find(|i| model.item(*i).as_ref() == Some(&item)) else {
+                    return String::new();
+                };
+                let ids = parts_c.get(i as usize).and_then(|p| p.ids.clone());
+                let files: Vec<crate::models::AudioFile> = window
+                    .imp()
+                    .session
+                    .files()
+                    .iter()
+                    .filter(|f| ids.as_ref().is_none_or(|s| s.contains(&f.id)))
+                    .cloned()
+                    .collect();
+                super::mb_dialog::album_summary(&files)
+            },
+        )));
+        let ok = gtk::Image::from_icon_name("object-select-symbolic");
+        ok.add_css_class("success");
+        ok.set_tooltip_text(Some("Tags filled from MusicBrainz"));
+        ok.set_visible(false);
+        row.add_suffix(&ok);
+
+        let factory = gtk::SignalListItemFactory::new();
+        factory.connect_setup(|_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            let b = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            let ok = gtk::Image::from_icon_name("object-select-symbolic");
+            ok.add_css_class("success");
+            ok.set_tooltip_text(Some("Tags filled from MusicBrainz"));
+            let label = gtk::Label::new(None);
+            label.set_xalign(0.0);
+            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            label.set_max_width_chars(40);
+            b.append(&ok);
+            b.append(&label);
+            item.set_child(Some(&b));
+        });
+        factory.connect_bind(glib::clone!(
+            #[strong]
+            done,
+            #[weak]
+            model,
+            move |_, item| {
+                let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+                let Some(b) = item.child() else { return };
+                let obj = item.item();
+                let text = obj
+                    .clone()
+                    .and_downcast::<gtk::StringObject>()
+                    .map(|s| s.string().to_string())
+                    .unwrap_or_default();
+                // Indeks dela po samoj stavci: `ListItem::position()` u prikazu izabrane
+                // stavke (sam red, ne lista) nije pouzdan.
+                let index = (0..model.n_items()).find(|i| model.item(*i) == obj);
+                if let Some(label) = b.last_child().and_downcast::<gtk::Label>() {
+                    label.set_label(&text);
+                }
+                if let Some(ok) = b.first_child() {
+                    // Neurađen: providna (stavke ostaju poravnate).
+                    let is_done = index.is_some_and(|i| done.borrow().get(i as usize) == Some(&true));
+                    ok.set_opacity(if is_done { 1.0 } else { 0.0 });
+                }
+            }
+        ));
+        row.set_factory(Some(&factory));
+        (row, ok)
+    }
+}
+
+/// Podnaslov reda (vrednost kod `.property`) uvek u jednom redu, skraćen u sredini
+/// ("Novogodišnji koncert, pr…ević · 1993 · 12 tracks"); ceo tekst u tooltipu.
+fn single_line_subtitle(row: &adw::ActionRow) {
+    row.set_subtitle_lines(1);
+    fn find(w: &gtk::Widget) -> Option<gtk::Label> {
+        let mut c = w.first_child();
+        while let Some(ch) = c {
+            if ch.has_css_class("subtitle") {
+                if let Ok(l) = ch.clone().downcast::<gtk::Label>() {
+                    return Some(l);
+                }
+            }
+            if let Some(f) = find(&ch) {
+                return Some(f);
+            }
+            c = ch.next_sibling();
+        }
+        None
+    }
+    if let Some(label) = find(row.upcast_ref()) {
+        label.set_wrap(false);
+        label.set_single_line_mode(true);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        row.connect_subtitle_notify(|r| {
+            let s = r.subtitle().map(|s| s.to_string()).unwrap_or_default();
+            r.set_tooltip_text((!s.is_empty()).then_some(s.as_str()));
+        });
     }
 }

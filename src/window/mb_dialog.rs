@@ -16,67 +16,124 @@ impl FlacsmithWindow {
             Some(p) => p,
             None => return,
         };
-        self.mb_show_part(&op);
+        self.mb_show_part(&op, true);
+        self.mb_clear_results(&op);
+        op.status_label.set_text("Enter album and artist, then Search.");
+    }
 
+    /// Očisti listu izdanja i izabrano izdanje (Apply neaktivan).
+    fn mb_clear_results(&self, op: &imp::OnlineLookupPanel) {
+        let imp = self.imp();
         while let Some(c) = op.results_list.first_child() {
             op.results_list.remove(&c);
         }
         imp.mb_results.borrow_mut().clear();
         imp.mb_detail.replace(None);
         op.apply_btn.set_sensitive(false);
-        op.status_label.set_text("Enter album and artist, then Search.");
     }
 
-    /// Numere izabranog dela albuma ("Apply To"); ceo album kad izbora nema.
+    /// Izabrani deo ("Your Album"); `None` kad dela nema ili je izabran ceo album.
+    fn mb_selected_part(op: &imp::OnlineLookupPanel) -> Option<(usize, imp::MbPart)> {
+        let row = op.part_combo.as_ref()?;
+        let i = row.selected() as usize;
+        op.parts.get(i).map(|p| (i, p.clone()))
+    }
+
+    /// Numere izabranog dela albuma ("Your Album"); ceo album kad izbora nema.
     pub(super) fn mb_scope_files(&self) -> Vec<AudioFile> {
         let op = self.imp().online_panel.borrow().clone();
-        let part = super::filenames::selected_part(op.as_ref().and_then(|o| o.part_combo.as_ref()));
-        self.imp().session.files().iter().filter(|f| part.contains(f)).cloned().collect()
+        let ids = op.as_ref().and_then(Self::mb_selected_part).and_then(|(_, p)| p.ids);
+        self.imp()
+            .session
+            .files()
+            .iter()
+            .filter(|f| ids.as_ref().is_none_or(|s| s.contains(&f.id)))
+            .cloned()
+            .collect()
     }
 
-    /// Album / izvođač za pretragu i "Your Album" iz izabranog dela.
-    fn mb_show_part(&self, op: &imp::OnlineLookupPanel) {
+    /// "Your Album" (izvođač · godina · N tracks) iz izabranog dela; `fill_search` =
+    /// i polja pretrage (Album / Artist).
+    fn mb_show_part(&self, op: &imp::OnlineLookupPanel, fill_search: bool) {
         let files = self.mb_scope_files();
         let Some(first) = files.first() else { return };
-        let nonempty = |o: &Option<String>| o.clone().filter(|s| !s.trim().is_empty());
-        op.album_row.set_text(&first.album.clone().unwrap_or_default());
-        op.artist_row.set_text(
-            &first.album_artist.clone().or_else(|| first.artist.clone()).unwrap_or_default(),
-        );
-        let mut sub: Vec<String> = Vec::new();
-        sub.push(nonempty(&first.album).unwrap_or_else(|| "Unknown Album".into()));
-        sub.extend(nonempty(&first.album_artist).or_else(|| nonempty(&first.artist)));
-        sub.extend(nonempty(&first.year));
-        sub.push(format!("{} tracks", files.len()));
-        let discs: std::collections::BTreeSet<u32> =
-            files.iter().map(|f| f.disc_number.unwrap_or(1)).collect();
-        if discs.len() > 1 {
-            sub.push(format!("{} discs", discs.len()));
+        if fill_search {
+            op.album_row.set_text(&first.album.clone().unwrap_or_default());
+            op.artist_row.set_text(
+                &first.album_artist.clone().or_else(|| first.artist.clone()).unwrap_or_default(),
+            );
         }
-        op.ours_row.set_subtitle(&sub.join(" · "));
+        if let Some(r) = &op.ours_row {
+            r.set_subtitle(&album_summary(&files));
+        }
+        // Više delova: podnaslov combo-a daje njegov izraz (`mb_part_combo`); ovde samo ✓
+        // kad je izabrani deo već urađen.
+        if let (Some(ok), Some((i, _))) = (&op.part_ok, Self::mb_selected_part(op)) {
+            ok.set_visible(op.parts_done.borrow().get(i) == Some(&true));
+        }
     }
 
-    /// Promenjen deo ("Apply To"): pretraga i "Your Album" prate izabrani deo; rezultati
-    /// ostaju (pregled i Apply se računaju za novi deo).
+    /// Promenjen deo ("Your Album"). Ručno: polja pretrage prate deo, a ✓ u izdanjima
+    /// se računaju za njega (rezultati ostaju). Iz koda (`mb_part_programmatic`): samo
+    /// podnaslov — pozivalac sam sređuje ostalo.
     pub(super) fn mb_part_changed(&self) {
-        if let Some(op) = self.imp().online_panel.borrow().clone() {
-            self.mb_show_part(&op);
-        }
-    }
-
-    /// Izdanje otvoreno dok je izabrano "All", a lista ima više delova: izaberi deo čiji
-    /// se naslovi numera poklapaju sa izdanjem (npr. "priča druga" → taj album).
-    fn mb_auto_part(&self, detail: &crate::musicbrainz::MbReleaseDetail) {
-        use crate::models::album_parts::{best_part_for_titles, Part};
         let Some(op) = self.imp().online_panel.borrow().clone() else { return };
-        let Some((row, parts)) = &op.part_combo else { return };
-        if parts.get(row.selected() as usize) != Some(&Part::All) {
+        let manual = !self.imp().mb_part_programmatic.get();
+        self.mb_show_part(&op, manual);
+        if !manual {
             return;
         }
+        if self.imp().mb_results.borrow().is_empty() {
+            op.status_label.set_text("Enter album and artist, then Search.");
+        } else {
+            self.mb_render_results(&op);
+        }
+    }
+
+    /// Izaberi deo iz koda (bez prepisivanja polja pretrage).
+    fn mb_select_part(&self, op: &imp::OnlineLookupPanel, i: usize) {
+        let Some(row) = &op.part_combo else { return };
+        let imp = self.imp();
+        imp.mb_part_programmatic.set(true);
+        row.set_selected(i as u32);
+        imp.mb_part_programmatic.set(false);
+    }
+
+    /// Otvoreno izdanje ne pripada izabranom delu (nijedan isti naslov numere), a
+    /// pripada drugom, neurađenom → izaberi taj deo (vidljivo u "Your Album").
+    /// Izabrano "All Discs" + izdanje od jednog diska → disk po naslovima.
+    fn mb_auto_part(&self, detail: &crate::musicbrainz::MbReleaseDetail) {
+        use crate::models::album_parts::title_hits;
+        let Some(op) = self.imp().online_panel.borrow().clone() else { return };
+        let Some((cur, cur_part)) = Self::mb_selected_part(&op) else { return };
         let titles: Vec<String> = detail.tracks.iter().map(|t| t.title.clone()).collect();
-        let best = best_part_for_titles(&self.imp().session.files(), parts, &titles);
-        if let Some(i) = best.and_then(|b| parts.iter().position(|p| *p == b)) {
-            row.set_selected(i as u32);
+        let best = {
+            let files = self.imp().session.files();
+            let hits = |p: &imp::MbPart| {
+                title_hits(
+                    files.iter().filter(|f| p.ids.as_ref().is_none_or(|s| s.contains(&f.id))),
+                    &titles,
+                )
+            };
+            if cur_part.ids.is_none() {
+                if detail.disc_count > 1 {
+                    return;
+                }
+            } else if hits(&cur_part) > 0 {
+                return;
+            }
+            let done = op.parts_done.borrow();
+            op.parts
+                .iter()
+                .enumerate()
+                .filter(|(i, p)| *i != cur && p.ids.is_some() && !done[*i])
+                .map(|(i, p)| (hits(p), i))
+                .filter(|(h, _)| *h > 0)
+                .max_by_key(|(h, _)| *h)
+                .map(|(_, i)| i)
+        };
+        if let Some(i) = best {
+            self.mb_select_part(&op, i);
         }
     }
 
@@ -141,57 +198,65 @@ impl FlacsmithWindow {
                 op.status_label.set_text("No matching releases found.");
             }
             Ok(list) => {
-                // Izdanja koja se slažu sa našim albumom (ceo album ili jedan njegov
-                // disk) dobijaju ✓.
-                use crate::musicbrainz::Fit;
-                let groups = crate::mb_apply::disc_groups(&self.mb_scope_files());
-                let ours: u32 = groups.values().sum();
-                let matching = list.iter().filter(|r| r.fit(&groups) != Fit::No).count();
-                op.status_label.set_text(&format!(
-                    "{} release{} · {} match your album ({} tracks) ✓. Double-click to preview.",
-                    list.len(),
-                    if list.len() == 1 { "" } else { "s" },
-                    matching,
-                    ours
-                ));
-                for (i, r) in list.iter().enumerate() {
-                    let row = adw::ActionRow::new();
-                    row.set_title(&glib::markup_escape_text(&r.title));
-                    row.set_subtitle(&glib::markup_escape_text(&r.summary()));
-                    row.set_activatable(true);
-                    let why = match r.fit(&groups) {
-                        Fit::Whole => Some("Same number of tracks as your album".to_string()),
-                        Fit::Disc(d) => Some(format!(
-                            "Disc {d} of this release has the same number of tracks as your album"
-                        )),
-                        Fit::DiscUnknown => Some(format!(
-                            "A disc of this release has {ours} tracks — set the disc number in Edit Album so the right one is used"
-                        )),
-                        Fit::No => None,
-                    };
-                    if let Some(why) = why {
-                        let ok = gtk::Image::from_icon_name("object-select-symbolic");
-                        ok.add_css_class("success");
-                        ok.set_tooltip_text(Some(&why));
-                        row.add_suffix(&ok);
-                    }
-
-                    // Suffix: dugme za pregled svih tagova izdanja (popup).
-                    let preview_btn = gtk::Button::from_icon_name("view-reveal-symbolic");
-                    preview_btn.set_valign(gtk::Align::Center);
-                    preview_btn.add_css_class("flat");
-                    preview_btn.set_tooltip_text(Some("Preview all tags"));
-                    preview_btn.connect_clicked(glib::clone!(
-                        #[weak(rename_to = window)]
-                        self,
-                        move |_| { window.mb_open(i); }
-                    ));
-                    row.add_suffix(&preview_btn);
-
-                    op.results_list.append(&row);
-                }
                 imp.mb_results.replace(list);
+                self.mb_render_results(&op);
             }
+        }
+    }
+
+    /// Lista izdanja iz `mb_results`; izdanja koja se slažu sa izabranim delom albuma
+    /// (ceo deo ili jedan njegov disk) dobijaju ✓.
+    fn mb_render_results(&self, op: &imp::OnlineLookupPanel) {
+        use crate::musicbrainz::Fit;
+        while let Some(c) = op.results_list.first_child() {
+            op.results_list.remove(&c);
+        }
+        let list = self.imp().mb_results.borrow().clone();
+        let groups = crate::mb_apply::disc_groups(&self.mb_scope_files());
+        let ours: u32 = groups.values().sum();
+        let matching = list.iter().filter(|r| r.fit(&groups) != Fit::No).count();
+        op.status_label.set_text(&format!(
+            "{} release{} · {} match your album ({} tracks) ✓. Double-click to preview.",
+            list.len(),
+            if list.len() == 1 { "" } else { "s" },
+            matching,
+            ours
+        ));
+        for (i, r) in list.iter().enumerate() {
+            let row = adw::ActionRow::new();
+            row.set_title(&glib::markup_escape_text(&r.title));
+            row.set_subtitle(&glib::markup_escape_text(&r.summary()));
+            row.set_activatable(true);
+            let why = match r.fit(&groups) {
+                Fit::Whole => Some("Same number of tracks as your album".to_string()),
+                Fit::Disc(d) => Some(format!(
+                    "Disc {d} of this release has the same number of tracks as your album"
+                )),
+                Fit::DiscUnknown => Some(format!(
+                    "A disc of this release has {ours} tracks — set the disc number in Edit Album so the right one is used"
+                )),
+                Fit::No => None,
+            };
+            if let Some(why) = why {
+                let ok = gtk::Image::from_icon_name("object-select-symbolic");
+                ok.add_css_class("success");
+                ok.set_tooltip_text(Some(&why));
+                row.add_suffix(&ok);
+            }
+
+            // Suffix: dugme za pregled svih tagova izdanja (popup).
+            let preview_btn = gtk::Button::from_icon_name("view-reveal-symbolic");
+            preview_btn.set_valign(gtk::Align::Center);
+            preview_btn.add_css_class("flat");
+            preview_btn.set_tooltip_text(Some("Preview all tags"));
+            preview_btn.connect_clicked(glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_| { window.mb_open(i); }
+            ));
+            row.add_suffix(&preview_btn);
+
+            op.results_list.append(&row);
         }
     }
 
@@ -247,16 +312,13 @@ impl FlacsmithWindow {
         };
         let only_empty = op.only_empty_switch.is_active();
         let set_titles = op.titles_switch.is_active();
-        let part = super::filenames::selected_part(op.part_combo.as_ref());
+        let selected = Self::mb_selected_part(&op);
 
-        // Izdanje od jednog diska ne ide preko više albuma / diskova odjednom (svi bi
-        // dobili iste naslove) — mora se izabrati deo.
-        if detail.disc_count <= 1
-            && part == crate::models::album_parts::Part::All
-            && op.part_combo.is_some()
-        {
+        // Izdanje od jednog diska ne ide preko više diskova odjednom (svi bi dobili
+        // iste naslove) — mora se izabrati disk.
+        if detail.disc_count <= 1 && selected.as_ref().is_some_and(|(_, p)| p.ids.is_none()) {
             let toast = adw::Toast::new(
-                "This release is a single album — choose which one it is for in “Apply To”",
+                "This release is a single disc — choose which disc it is for in “Your Album”",
             );
             toast.set_timeout(6);
             imp.toast_overlay.add_toast(toast);
@@ -264,8 +326,10 @@ impl FlacsmithWindow {
         }
 
         // Samo numere izabranog dela; ostale se ne diraju.
+        let scope: std::collections::HashSet<u64> =
+            self.mb_scope_files().iter().map(|f| f.id).collect();
         let outcome = imp.session.edit(|files| {
-            let mut sub: Vec<AudioFile> = files.iter().filter(|f| part.contains(f)).cloned().collect();
+            let mut sub: Vec<AudioFile> = files.iter().filter(|f| scope.contains(&f.id)).cloned().collect();
             let o = crate::mb_apply::apply_release(&mut sub, &detail, only_empty, set_titles);
             for s in sub {
                 if let Some(f) = files.iter_mut().find(|f| f.id == s.id) {
@@ -276,7 +340,48 @@ impl FlacsmithWindow {
         });
         let (changed, unknown_disc) = (outcome.changed, outcome.unknown_disc);
 
-        op.dialog.close();
+        // Više delova: ✓ za ovaj, pa sledeći neurađeni (polja pretrage za njega,
+        // rezultati očišćeni — čeka Search). Poslednji / ceo album → zatvori.
+        let next = selected.and_then(|(cur, part)| {
+            let mut done = op.parts_done.borrow_mut();
+            done[cur] = true;
+            if part.ids.is_none() {
+                return None;
+            }
+            (0..op.parts.len()).find(|i| op.parts[*i].ids.is_some() && !done[*i]).map(|i| (cur, i))
+        });
+        match next {
+            None => {
+                op.dialog.close();
+            }
+            Some((cur, i)) => {
+                // Poseban album nosi novi naziv (iz izdanja), disk ostaje "Disc N".
+                if op.parts[cur].is_album {
+                    if let Some(album) = self.mb_scope_files().first().and_then(|f| f.album.clone()) {
+                        op.parts[cur].label.replace(album);
+                    }
+                }
+                if let Some(row) = &op.part_combo {
+                    if let Some(model) = row.model().and_downcast::<gtk::StringList>() {
+                        // Nova stavka → iscrta se iznova (✓, naziv).
+                        let label = op.parts[cur].label.borrow().clone();
+                        imp.mb_part_programmatic.set(true);
+                        model.splice(cur as u32, 1, &[label.as_str()]);
+                        imp.mb_part_programmatic.set(false);
+                    }
+                }
+                self.mb_select_part(&op, i);
+                self.mb_show_part(&op, true);
+                self.mb_clear_results(&op);
+                op.status_label.set_text(&format!(
+                    "Now “{}” — adjust the search if needed, then Search.",
+                    op.parts[i].label.borrow()
+                ));
+                // Primenjeno ostaje (nesačuvana izmena) — Cancel više nije "odustani".
+                op.cancel_btn.set_label("_Close");
+                op.album_row.grab_focus();
+            }
+        }
         if unknown_disc > 0 {
             // Izdanje ima više diskova, a za ove numere ne znamo koji je njihov.
             let toast = adw::Toast::new(&format!(
@@ -655,4 +760,21 @@ impl FlacsmithWindow {
 
         dialog.present(Some(self));
     }
+}
+
+/// "Your Album": "naslov · izvođač · godina · N tracks [· D discs]".
+pub(super) fn album_summary(files: &[AudioFile]) -> String {
+    let Some(first) = files.first() else { return String::new() };
+    let nonempty = |o: &Option<String>| o.clone().filter(|s| !s.trim().is_empty());
+    let mut sub: Vec<String> = Vec::new();
+    sub.push(nonempty(&first.album).unwrap_or_else(|| "Unknown Album".into()));
+    sub.extend(nonempty(&first.album_artist).or_else(|| nonempty(&first.artist)));
+    sub.extend(nonempty(&first.year));
+    sub.push(format!("{} tracks", files.len()));
+    let discs: std::collections::BTreeSet<u32> =
+        files.iter().map(|f| f.disc_number.unwrap_or(1)).collect();
+    if discs.len() > 1 {
+        sub.push(format!("{} discs", discs.len()));
+    }
+    sub.join(" · ")
 }

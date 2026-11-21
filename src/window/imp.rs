@@ -40,10 +40,30 @@ pub struct OnlineLookupPanel {
     /// Popuni i naslove numera (po poziciji).
     pub titles_switch: adw::SwitchRow,
     pub apply_btn: gtk::Button,
-    /// "Your Album" — naš album (izabrani deo) za poređenje sa izdanjima.
-    pub ours_row: adw::ActionRow,
-    /// Više albuma / diskova: na koji deo se izdanje primenjuje.
-    pub part_combo: Option<(adw::ComboRow, Vec<crate::models::album_parts::Part>)>,
+    /// "Your Album" (jedan deo) — naš album za poređenje sa izdanjima, samo prikaz.
+    pub ours_row: Option<adw::ActionRow>,
+    /// "Your Album" (više albuma / diskova) — izbor dela na koji se izdanje primenjuje.
+    pub part_combo: Option<adw::ComboRow>,
+    /// Zelena ✓ u redu "Your Album" kad je izabrani deo urađen.
+    pub part_ok: Option<gtk::Image>,
+    /// Delovi albuma u combo-u (isti redosled), zamrznuti po id-evima numera pri
+    /// otvaranju dijaloga — Apply menja ALBUM tag, pa se delovi ne smeju računati iznova.
+    pub parts: std::rc::Rc<Vec<MbPart>>,
+    /// Deo je urađen (Apply) — ✓ u combo-u; redosled kao `parts`.
+    pub parts_done: std::rc::Rc<std::cell::RefCell<Vec<bool>>>,
+    /// Cancel → "Close" posle prvog Apply-a (primenjeno ostaje kao nesačuvana izmena).
+    pub cancel_btn: gtk::Button,
+}
+
+/// Deo albuma u MusicBrainz dijalogu.
+#[derive(Debug, Clone)]
+pub struct MbPart {
+    /// Naziv u combo-u — posle Apply-a posebnog albuma novi naziv albuma.
+    pub label: std::cell::RefCell<String>,
+    /// Deo je poseban album (naziv = ALBUM tag), ne disk.
+    pub is_album: bool,
+    /// `None` = ceo album ("All Discs").
+    pub ids: Option<std::collections::HashSet<u64>>,
 }
 
 /// Widgeti Rename Files dijaloga (preimenovanje fajlova po tag patternu).
@@ -166,6 +186,11 @@ pub struct FlacsmithWindow {
     /// Keš preuzetih detalja po MBID-u — re-otvaranje istog albuma je instant
     /// (izbegava ponovni mrežni poziv ka MusicBrainz, koji ume da traje 3–4s).
     pub mb_detail_cache: RefCell<std::collections::HashMap<String, crate::musicbrainz::MbReleaseDetail>>,
+    /// Izbor dela menja kod (Apply → sledeći deo, izdanje → deo po naslovima): ne
+    /// prepisuj polja pretrage / ne briši rezultate kao pri ručnom izboru.
+    pub mb_part_programmatic: std::cell::Cell<bool>,
+    /// Numera koja se pušta (`window::player`).
+    pub player: RefCell<Option<super::player::Playing>>,
     /// Per-track redovi u editoru.
     pub editor_track_rows: RefCell<Vec<TrackRow>>,
     /// `true` kad su numere u editoru grupisane po diskovima (multi-disc album).

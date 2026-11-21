@@ -34,6 +34,9 @@ impl FlacsmithWindow {
                 ("Confirm Title", "Return"),
                 ("Cancel Editing", "Escape"),
                 ("Edit Previous / Next Track", "Up Down"),
+                ("Play / Pause Track", "space"),
+                ("Seek Back / Forward 5 Seconds", "Left Right"),
+                ("Stop Playback", "Escape"),
             ],
         );
         section(

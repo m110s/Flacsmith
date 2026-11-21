@@ -15,6 +15,8 @@ use std::path::PathBuf;
 impl FlacsmithWindow {
     /// Konverzija izabranih numera (iz Convert dijaloga) u dati profil.
     pub(super) fn start_conversion(&self, selected: Vec<AudioFile>, selected_profile: ConversionProfile) {
+        // Originali se premeštaju u Original/ — ne puštaj fajl koji se pomera.
+        self.player_stop();
         if selected.is_empty() {
             return;
         }

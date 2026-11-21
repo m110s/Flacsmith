@@ -134,6 +134,46 @@ listview.file-browser > row:selected:focus-visible {
     opacity: 1;
 }
 
+/* Puštanje: ▶ na mestu broja na hover reda i dok numera svira */
+.track-list row .track-play {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+
+.track-list row:hover .track-play,
+.track-list row.playing .track-play {
+    opacity: 1;
+}
+
+.track-list row:hover .track-num,
+.track-list row.playing .track-num {
+    opacity: 0;
+}
+
+.track-list row scale.track-progress {
+    padding: 5px 6px;
+    margin: 0;
+    min-height: 0;
+}
+
+.track-list row scale.track-progress trough {
+    min-height: 4px;
+}
+
+.track-list row scale.track-progress slider {
+    min-width: 12px;
+    min-height: 12px;
+    margin: -4px;
+}
+
+/* Meni numere (desni klik): širina kao glavni meni — prečice desno */
+popover.track-menu > contents {
+    min-width: 180px;
+}
+
 /* Zaglavlje diska u listi numera (multi-disc) */
 .track-list .disc-header {
     padding: 12px 12px 6px 12px;

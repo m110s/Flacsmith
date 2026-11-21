@@ -142,6 +142,15 @@ pub struct AppSettings {
     /// Hi-Res FLAC (> 16 bit / 44.1 kHz) se taguje tek posle konverzije u CD kvalitet.
     #[serde(default = "default_true")]
     pub require_hires_conversion: bool,
+    /// Na kraju puštene numere pusti sledeću (inače stani).
+    #[serde(default)]
+    pub play_next_track: bool,
+    /// Files tab pri pokretanju kreće od `start_folder` (inače od poslednjeg foldera).
+    #[serde(default)]
+    pub use_start_folder: bool,
+    /// Izabran početni folder (Preferences → Files).
+    #[serde(default)]
+    pub start_folder: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -160,6 +169,9 @@ impl Default for AppSettings {
             names_only_fill_empty: true,
             browser_path: None,
             require_hires_conversion: true,
+            play_next_track: false,
+            use_start_folder: false,
+            start_folder: None,
         }
     }
 }
@@ -177,6 +189,17 @@ impl AppSettings {
             }
         }
         out
+    }
+
+    /// Folder od koga Files tab kreće pri pokretanju: izabran (ako postoji) ili
+    /// poslednji; `None` → Music.
+    pub fn startup_folder(&self) -> Option<PathBuf> {
+        let chosen = self
+            .use_start_folder
+            .then(|| self.start_folder.as_ref().map(PathBuf::from))
+            .flatten()
+            .filter(|p| p.is_dir());
+        chosen.or_else(|| self.browser_path.as_ref().map(PathBuf::from))
     }
 
     pub fn config_dir() -> PathBuf {

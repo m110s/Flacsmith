@@ -8,6 +8,7 @@ mod files;
 mod filenames;
 mod imp;
 mod mb_dialog;
+mod player;
 mod rename;
 mod save;
 mod shortcuts;
@@ -235,6 +236,8 @@ impl FlacsmithWindow {
     /// Skup numera se promenio: lista, prazan ekran, header, akcije, monitori.
     fn on_files_changed(&self) {
         let imp = self.imp();
+        // Numera koja svira nestala / premeštena → stani.
+        self.player_check_files();
         self.rebuild_track_list();
         self.sync_browser_loaded();
         let empty = imp.session.is_empty();
