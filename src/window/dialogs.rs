@@ -69,29 +69,39 @@ pub(super) fn framed_page(
 }
 
 impl FlacsmithWindow {
-    /// Red za izbor dela albuma (All / album / disk — `album_parts::parts`) u grupi
-    /// dijaloga; `None` kad je album jedan deo (red se ne prikazuje).
+    /// Red za izbor dela liste u grupi dijaloga: više albuma → "Your Album" (albumi,
+    /// izabran aktivni; bez "All" — alat radi na jednom albumu); inače, ako
+    /// `with_discs` i album ima više diskova → "Apply To" (All Discs / Disc N).
+    /// `None` kad nema izbora (red se ne prikazuje).
     pub(super) fn part_combo_row(
         &self,
         group: &adw::PreferencesGroup,
         with_discs: bool,
-        title: &str,
     ) -> Option<(adw::ComboRow, Vec<crate::models::album_parts::Part>)> {
-        use crate::models::album_parts::{parts, Part};
-        let parts = parts(&self.imp().session.files(), with_discs);
-        if parts.is_empty() {
+        use crate::models::album_parts::{disc_parts, Part};
+        let (albums, active) = self.album_choices();
+        let (parts, title, subtitle, selected) = if albums.len() > 1 {
+            let parts: Vec<Part> = albums.into_iter().map(|(l, ids)| Part::Album(l, ids)).collect();
+            (parts, "Your Album", "Other albums are left unchanged", active)
+        } else if with_discs {
+            let parts = disc_parts(&self.imp().session.files());
+            if parts.is_empty() {
+                return None;
+            }
+            (parts, "Apply To", "Other discs are left unchanged", 0)
+        } else {
             return None;
-        }
-        let all = if parts.iter().any(|p| matches!(p, Part::Album(_))) { "All Albums" } else { "All Discs" };
+        };
         let labels: Vec<String> = parts
             .iter()
-            .map(|p| if *p == Part::All { all.to_string() } else { p.label() })
+            .map(|p| if *p == Part::All { "All Discs".to_string() } else { p.label() })
             .collect();
         let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
         let row = adw::ComboRow::new();
         row.set_title(title);
-        row.set_subtitle("The rest of the list is left unchanged");
+        row.set_subtitle(subtitle);
         row.set_model(Some(&gtk::StringList::new(&labels)));
+        row.set_selected(selected as u32);
         group.add(&row);
         Some((row, parts))
     }
@@ -160,8 +170,8 @@ impl FlacsmithWindow {
 
         let album_group = adw::PreferencesGroup::new();
         album_group.set_title("Album");
-        // Više albuma u listi (npr. "priča prva" / "priča druga"): uređuje se jedan.
-        let part_combo = self.part_combo_row(&album_group, false, "Apply To");
+        // Više albuma u listi: uređuje se jedan (izabran je aktivni).
+        let part_combo = self.part_combo_row(&album_group, false);
         let entry = |title: &str, digits: bool| {
             let row = adw::EntryRow::new();
             row.set_title(title);
@@ -405,7 +415,7 @@ impl FlacsmithWindow {
 
         // Više albuma / diskova: imena fajlova samo za izabrani deo (npr. CD1 je već
         // sređen, CD2 iz imena) — ostali se ne diraju.
-        let disc_combo = self.part_combo_row(&group, true, "Apply To");
+        let disc_combo = self.part_combo_row(&group, true);
 
         let (page, preview_list, _, section) = framed_page(&[&group], "Preview");
         // Sažetak ispod naslova liste: koliko se menja, ili zašto ništa.
@@ -485,6 +495,10 @@ impl FlacsmithWindow {
         let parts_done = std::rc::Rc::new(std::cell::RefCell::new(vec![false; parts.len()]));
         let (ours, part_combo, part_ok) = if parts.len() > 1 {
             let (row, ok) = self.mb_part_combo(&parts, &parts_done);
+            // Više albuma: kreće od aktivnog albuma.
+            if parts.iter().all(|p| p.is_album) {
+                row.set_selected(self.album_choices().1 as u32);
+            }
             (None, Some(row), Some(ok))
         } else {
             // Samo prikaz, isti izgled kao polja ispod (mali natpis, vrednost ispod).
@@ -604,20 +618,28 @@ impl FlacsmithWindow {
         dialog.present(Some(self));
     }
 
-    /// Delovi albuma za MusicBrainz (zamrznuti po id-evima numera). Posebni albumi →
-    /// po albumu (bez "All": izdanje je uvek jedan album); diskovi jednog albuma →
+    /// Delovi liste za MusicBrainz (zamrznuti po id-evima numera). Više albuma → po
+    /// albumu (bez "All": izdanje je uvek jedan album); diskovi jednog albuma →
     /// "All Discs" (izdanje sa više diskova) pa disk po disk. Jedan deo → jedan element.
     fn mb_parts(&self) -> Vec<imp::MbPart> {
-        use crate::models::album_parts::{parts, Part};
+        use crate::models::album_parts::{disc_parts, Part};
+        let (albums, _) = self.album_choices();
+        if albums.len() > 1 {
+            return albums
+                .into_iter()
+                .map(|(label, ids)| imp::MbPart {
+                    label: std::cell::RefCell::new(label),
+                    is_album: true,
+                    ids: Some(ids.into_iter().collect()),
+                })
+                .collect();
+        }
         let files = self.imp().session.files();
-        let ps = parts(&files, true);
-        let multi_album = ps.iter().any(|p| matches!(p, Part::Album(_)));
-        let out: Vec<imp::MbPart> = ps
+        let out: Vec<imp::MbPart> = disc_parts(&files)
             .iter()
-            .filter(|p| !(multi_album && **p == Part::All))
             .map(|p| imp::MbPart {
                 label: std::cell::RefCell::new(if *p == Part::All { "All Discs".into() } else { p.label() }),
-                is_album: matches!(p, Part::Album(_)),
+                is_album: false,
                 ids: (*p != Part::All)
                     .then(|| files.iter().filter(|f| p.contains(f)).map(|f| f.id).collect()),
             })

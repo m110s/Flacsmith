@@ -47,6 +47,7 @@ impl FlacsmithWindow {
         self.setup_album_header_dnd();
         self.setup_files_tab();
         self.setup_cover();
+        self.setup_album_switcher();
         self.on_files_changed();
         self.update_cover_display();
     }
@@ -220,6 +221,11 @@ impl FlacsmithWindow {
                 window.rebuild_track_list();
                 window.update_album_header();
             }
+        ));
+        session.connect_active_changed(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| window.on_active_album_changed()
         ));
         session.connect_cover_changed(glib::clone!(
             #[weak(rename_to = window)]

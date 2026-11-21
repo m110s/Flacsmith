@@ -393,9 +393,15 @@ impl FlacsmithWindow {
         }
 
         // Posle konverzije dela albuma: izabran omot ostaje nesačuvana izmena.
-        if let Some(cover) = imp.pending_cover.take() {
-            if cover.exists() {
-                imp.session.set_cover(cover);
+        for (paths, cover) in imp.pending_cover.take() {
+            let group = imp
+                .session
+                .files()
+                .iter()
+                .find(|f| paths.contains(&f.path))
+                .and_then(|f| imp.session.group_of(f.id));
+            if let (Some(g), true) = (group, cover.exists()) {
+                imp.session.set_cover_for(g, cover);
             }
         }
 
@@ -414,11 +420,15 @@ impl FlacsmithWindow {
         imp.dir_monitors.borrow_mut().clear();
 
         // Jedinstveni roditeljski folderi učitanih fajlova + folder albuma (iznad
-        // `CD1/`, `CD2/` — tu je `Original/`, pa kanta prati njegovo brisanje).
+        // `CD1/`, `CD2/`) + folderi u kojima je `Original/` (posebni albumi u
+        // podfolderima — `original_dirs_for`), pa kanta prati njegovo brisanje.
         let mut dirs: Vec<PathBuf> = Vec::new();
         for af in imp.session.files().iter() {
             let album = crate::models::audio_file::album_key(&af.path);
-            for p in [af.path.parent().map(PathBuf::from), Some(album)].into_iter().flatten() {
+            let originals = crate::models::audio_file::original_dirs_for(&af.path)
+                .into_iter()
+                .filter_map(|d| d.parent().map(PathBuf::from));
+            for p in [af.path.parent().map(PathBuf::from), Some(album)].into_iter().flatten().chain(originals) {
                 if !dirs.contains(&p) {
                     dirs.push(p);
                 }

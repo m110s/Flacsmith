@@ -20,9 +20,19 @@ pub struct AlbumSession {
     pub original_names: RefCell<Vec<PathBuf>>,
     /// Sledeće dodavanje ne pregazi `original_names` (reload posle rename-a).
     pub preserve_names: Cell<bool>,
-    pub cover: RefCell<CoverSource>,
+    /// Album (grupa) svake numere po id-u — određuje se pri dodavanju i ne menja se
+    /// izmenom tagova (MusicBrainz / Edit Album ne "rasturaju" album).
+    pub group_of: RefCell<HashMap<u64, u32>>,
+    /// Ključ albuma (naziv + izvođač albuma pri učitavanju) po id-u grupe, redom
+    /// nastanka — nove numere istog albuma idu u postojeću grupu.
+    pub group_keys: RefCell<Vec<(u32, String)>>,
+    pub next_group: Cell<u32>,
+    /// Aktivni album (kartica, omot, alati); 0 = nijedan.
+    pub active: Cell<u32>,
+    /// Omot po albumu.
+    pub covers: RefCell<HashMap<u32, CoverSource>>,
     /// Omot kakav je u fajlovima / predlog iz foldera — Revert vraća na njega.
-    pub saved_cover: RefCell<CoverSource>,
+    pub saved_covers: RefCell<HashMap<u32, CoverSource>>,
     pub dirty: Cell<bool>,
     /// Preferences: Hi-Res FLAC se taguje tek posle konverzije.
     pub require_hires: Cell<bool>,
@@ -43,8 +53,10 @@ impl ObjectImpl for AlbumSession {
                 Signal::builder("files-changed").build(),
                 // Vrednosti tagova su se promenile (izmena, Revert, Save).
                 Signal::builder("tags-changed").build(),
-                // Omot se promenio.
+                // Omot (aktivnog albuma) se promenio.
                 Signal::builder("cover-changed").build(),
+                // Aktivni album se promenio (kartica, omot, alati).
+                Signal::builder("active-changed").build(),
             ]
         })
     }

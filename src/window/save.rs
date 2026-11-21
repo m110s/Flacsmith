@@ -24,8 +24,19 @@ impl FlacsmithWindow {
         if files.is_empty() {
             return;
         }
-        let cover = imp.session.cover_bytes();
-        let wrote_cover = cover.is_some();
+        // Svaki album sa svojim omotom (više albuma u listi).
+        let jobs: Vec<(u32, Vec<AudioFile>, Option<Vec<u8>>)> = imp
+            .session
+            .groups()
+            .into_iter()
+            .map(|g| {
+                let group_files: Vec<AudioFile> =
+                    files.iter().filter(|f| g.ids.contains(&f.id)).cloned().collect();
+                (g.id, group_files, imp.session.cover_bytes_of(g.id))
+            })
+            .collect();
+        let wrote_cover: std::collections::HashSet<u32> =
+            jobs.iter().filter(|(_, _, c)| c.is_some()).map(|(g, _, _)| *g).collect();
         imp.saving.set(true);
         self.update_actions();
 
@@ -35,7 +46,16 @@ impl FlacsmithWindow {
         let result = std::sync::Arc::new(std::sync::Mutex::new(None));
         let result_thread = std::sync::Arc::clone(&result);
         std::thread::spawn(move || {
-            let r = crate::tag_writer::write_album_tags(files, cover, clean, preserve);
+            let mut r = Ok(0);
+            for (_, group_files, cover) in jobs {
+                match crate::tag_writer::write_album_tags(group_files, cover, clean, preserve.clone()) {
+                    Ok(n) => r = r.map(|total| total + n),
+                    Err(e) => {
+                        r = Err(e);
+                        break;
+                    }
+                }
+            }
             *result_thread.lock().unwrap() = Some(r);
         });
 
@@ -55,7 +75,7 @@ impl FlacsmithWindow {
                     match r {
                         Ok(_) => {
                             // Fajlovi sad sadrže tagove + omot → novo sačuvano stanje.
-                            imp.session.mark_saved(wrote_cover);
+                            imp.session.mark_saved(&wrote_cover);
                             window.update_actions();
                             let toast = adw::Toast::new("Changes saved");
                             toast.set_timeout(2);

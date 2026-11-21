@@ -1,7 +1,7 @@
-//! Delovi albuma za alate (MusicBrainz, Tags from Filenames, Edit Album) i listu:
-//! kad su u jednom folderu POSEBNI albumi (različit ALBUM tag, npr. dva CUE-a "…, priča
-//! prva" / "… priča druga") — svaki album je deo; inače, kod albuma sa više diskova —
-//! svaki disk. Alat radi nad izabranim delom, ostali se ne diraju.
+//! Delovi liste za alate (MusicBrainz, Tags from Filenames, Edit Album): više albuma
+//! u listi (albumi iz `AlbumSession::groups`) — svaki album je deo; inače, kod albuma
+//! sa više diskova — svaki disk. Alat radi nad izabranim delom, ostali se ne diraju.
+//! `album_titles` — redosled albuma u listi po nazivu ("priča prva" < "priča druga").
 
 use super::disc_detect::{differing_parts, disc_marker};
 use super::AudioFile;
@@ -10,8 +10,8 @@ use super::AudioFile;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Part {
     All,
-    /// Jedan album (ALBUM tag) kad ih je u listi više.
-    Album(String),
+    /// Jedan album liste (naziv za prikaz, id-evi numera).
+    Album(String, Vec<u64>),
     Disc(u32),
 }
 
@@ -19,7 +19,7 @@ impl Part {
     pub fn contains(&self, f: &AudioFile) -> bool {
         match self {
             Part::All => true,
-            Part::Album(a) => album_of(f) == *a,
+            Part::Album(_, ids) => ids.contains(&f.id),
             Part::Disc(d) => f.disc_number.unwrap_or(1) == *d,
         }
     }
@@ -27,8 +27,8 @@ impl Part {
     pub fn label(&self) -> String {
         match self {
             Part::All => "All".into(),
-            Part::Album(a) if a.is_empty() => "(No Album Title)".into(),
-            Part::Album(a) => a.clone(),
+            Part::Album(a, _) if a.is_empty() => "(No Album Title)".into(),
+            Part::Album(a, _) => a.clone(),
             Part::Disc(d) => format!("Disc {d}"),
         }
     }
@@ -67,23 +67,16 @@ pub fn album_titles(files: &[AudioFile]) -> Vec<String> {
     keyed.into_iter().map(|(_, t)| t).collect()
 }
 
-/// Delovi za izbor u alatu: `[All, …]`, ili prazno ako je album jedan deo (izbor se
-/// ne prikazuje). Više albuma → po albumu; inače, ako `with_discs` i ima više diskova →
-/// po disku.
-pub fn parts(files: &[AudioFile], with_discs: bool) -> Vec<Part> {
-    let titles = album_titles(files);
-    if titles.len() > 1 {
-        return std::iter::once(Part::All).chain(titles.into_iter().map(Part::Album)).collect();
+/// Diskovi albuma za izbor u alatu: `[All, Disc 1, Disc 2…]`, ili prazno (jedan disk).
+pub fn disc_parts(files: &[AudioFile]) -> Vec<Part> {
+    let mut discs: Vec<u32> = files.iter().map(|f| f.disc_number.unwrap_or(1)).collect();
+    discs.sort_unstable();
+    discs.dedup();
+    if discs.len() > 1 {
+        std::iter::once(Part::All).chain(discs.into_iter().map(Part::Disc)).collect()
+    } else {
+        Vec::new()
     }
-    if with_discs {
-        let mut discs: Vec<u32> = files.iter().map(|f| f.disc_number.unwrap_or(1)).collect();
-        discs.sort_unstable();
-        discs.dedup();
-        if discs.len() > 1 {
-            return std::iter::once(Part::All).chain(discs.into_iter().map(Part::Disc)).collect();
-        }
-    }
-    Vec::new()
 }
 
 /// Koliko numera ima naslov iz liste (npr. numere MusicBrainz izdanja), bez obzira na
@@ -129,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn albums_ordered_by_marker_and_parts() {
+    fn albums_ordered_by_marker() {
         let files = vec![
             t("Novogodišnji koncert priča druga", None, "Ne lomite mi bagrenja"),
             t("Novogodišnji koncert, priča prva", None, "Kad odem"),
@@ -138,20 +131,16 @@ mod tests {
             album_titles(&files),
             ["Novogodišnji koncert, priča prva", "Novogodišnji koncert priča druga"]
         );
-        let p = parts(&files, true);
-        assert_eq!(p.len(), 3);
-        assert_eq!(p[1], Part::Album("Novogodišnji koncert, priča prva".into()));
         // MB izdanje "priča druga" → taj album, po naslovima numera.
         let titles = ["ne lomite mi bagrenja!".to_string()];
-        assert_eq!(title_hits(files.iter().filter(|f| p[2].contains(f)), &titles), 1);
-        assert_eq!(title_hits(files.iter().filter(|f| p[1].contains(f)), &titles), 0);
+        assert_eq!(title_hits(files[..1].iter(), &titles), 1);
+        assert_eq!(title_hits(files[1..].iter(), &titles), 0);
     }
 
     #[test]
-    fn discs_of_one_album_and_single_part() {
+    fn discs_of_one_album() {
         let files = vec![t("A", Some(1), "x"), t("A", Some(2), "y")];
-        assert_eq!(parts(&files, true), [Part::All, Part::Disc(1), Part::Disc(2)]);
-        assert!(parts(&files, false).is_empty());
-        assert!(parts(&[t("A", None, "x")], true).is_empty());
+        assert_eq!(disc_parts(&files), [Part::All, Part::Disc(1), Part::Disc(2)]);
+        assert!(disc_parts(&[t("A", None, "x")]).is_empty());
     }
 }

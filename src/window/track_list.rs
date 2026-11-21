@@ -125,6 +125,18 @@ impl FlacsmithWindow {
         // Klik bira numeru (vidljiva selekcija; Space je pušta); dvoklik / Enter = izmena
         // naslova.
         self.imp().track_list.set_activate_on_single_click(false);
+        // Izbor numere bira i aktivni album (kartica, omot, alati).
+        self.imp().track_list.connect_row_selected(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_, row| {
+                let Some(row) = row else { return };
+                let id = window.imp().track_rows.borrow().iter().find(|r| &r.row == row).map(|r| r.id);
+                if let Some(g) = id.and_then(|id| window.imp().session.group_of(id)) {
+                    window.imp().session.set_active_group(g);
+                }
+            }
+        ));
 
         // Zaglavlje ispred prve numere svakog albuma (više albuma u listi: naziv
         // albuma) / diska (album sa više diskova: "Disc N"). GTK4 prikazuje zaglavlje
@@ -134,12 +146,13 @@ impl FlacsmithWindow {
             #[weak(rename_to = window)]
             self,
             move |row, before| {
-                use crate::models::album_parts::{album_of, album_titles};
-                let files = window.imp().session.files();
-                let multi_album = album_titles(&files).len() > 1;
+                // Zaglavlje po albumu liste (grupa sesije), ne po trenutnom ALBUM tagu.
+                let session = &window.imp().session;
+                let files = session.files();
+                let multi_album = session.groups().len() > 1;
                 let key_at = |r: &gtk::ListBoxRow| {
                     files.get(r.index().max(0) as usize).map(|f| {
-                        (if multi_album { album_of(f) } else { String::new() }, f.disc_number.unwrap_or(1))
+                        (if multi_album { session.group_of(f.id).unwrap_or(0) } else { 0 }, f.disc_number.unwrap_or(1))
                     })
                 };
                 let multi_disc = {
@@ -150,9 +163,17 @@ impl FlacsmithWindow {
                 let key = key_at(row);
                 let prev = before.and_then(key_at);
                 let text = match (&key, &prev) {
-                    (Some((album, d)), prev) if multi_album && prev.as_ref().map(|p| &p.0) != Some(album) => {
-                        let name = if album.is_empty() { "(No Album Title)" } else { album.as_str() };
-                        Some(if multi_disc { format!("{name} · Disc {d}") } else { name.to_string() })
+                    (Some((album, d)), prev) if multi_album && prev.as_ref().map(|p| p.0) != Some(*album) => {
+                        // Isti naziv kao u prekidaču albuma ("Izvođač — Album" kad
+                        // su izvođači različiti).
+                        let groups = session.groups();
+                        let (labels, _) = window.album_choices();
+                        let name = groups
+                            .iter()
+                            .position(|g| g.id == *album)
+                            .and_then(|i| labels.get(i).map(|(l, _)| l.clone()))
+                            .unwrap_or_else(|| "(No Album Title)".into());
+                        Some(if multi_disc { format!("{name} · Disc {d}") } else { name })
                     }
                     (Some((_, d)), prev) if multi_disc && prev.as_ref().map(|p| p.1) != Some(*d) => {
                         Some(format!("Disc {d}"))
@@ -212,6 +233,28 @@ impl FlacsmithWindow {
         imp.track_list.invalidate_headers();
         // Novi redovi: ▶ / klizač za numeru koja se pušta.
         self.player_sync_rows();
+    }
+
+    /// Izabrana numera ne pripada aktivnom albumu (izbor u prekidaču) → izaberi prvu
+    /// numeru aktivnog albuma i dovedi je u vidno polje.
+    pub(super) fn select_active_album_in_list(&self) {
+        let imp = self.imp();
+        let active = imp.session.active_group();
+        let selected = imp.track_list.selected_row();
+        let rows = imp.track_rows.borrow();
+        let selected_group = selected
+            .as_ref()
+            .and_then(|s| rows.iter().find(|r| &r.row == s))
+            .and_then(|r| imp.session.group_of(r.id));
+        if selected_group == Some(active) {
+            return;
+        }
+        if let Some(first) = rows.iter().find(|r| imp.session.group_of(r.id) == Some(active)) {
+            let row = first.row.clone();
+            drop(rows);
+            imp.track_list.select_row(Some(&row));
+            row.grab_focus();
+        }
     }
 
     pub(super) fn track_row(&self, id: u64) -> Option<TrackRowUi> {

@@ -9,17 +9,49 @@ use libadwaita as adw;
 use std::path::PathBuf;
 
 impl FlacsmithWindow {
-    /// Zaglavlje albuma: naslov, "izvođač · godina · žanr", "N numera · trajanje ·
-    /// format · veličina" (+ naslov prozora).
+    /// Albumi liste za izbor u alatima i prekidaču: (naziv, id-evi numera) redom kao
+    /// u listi + indeks aktivnog. Različiti izvođači albuma → "Izvođač — Album".
+    pub(super) fn album_choices(&self) -> (Vec<(String, Vec<u64>)>, usize) {
+        let session = &self.imp().session;
+        let groups = session.groups();
+        let files = session.files();
+        let first_of = |ids: &[u64]| files.iter().find(|f| Some(&f.id) == ids.first()).cloned();
+        let nonempty = |o: &Option<String>| o.clone().filter(|s| !s.trim().is_empty());
+        let artist_of = |f: &AudioFile| nonempty(&f.album_artist).or_else(|| nonempty(&f.artist));
+        let artists: std::collections::HashSet<String> = groups
+            .iter()
+            .filter_map(|g| first_of(&g.ids).and_then(|f| artist_of(&f)))
+            .map(|a| crate::models::audio_file::fold_artist_name(&a))
+            .collect();
+        let with_artist = artists.len() > 1;
+        let choices = groups
+            .iter()
+            .map(|g| {
+                let first = first_of(&g.ids);
+                let album = first.as_ref().and_then(|f| nonempty(&f.album)).unwrap_or_else(|| "Unknown Album".into());
+                let label = match first.as_ref().and_then(artist_of) {
+                    Some(a) if with_artist => format!("{a} — {album}"),
+                    _ => album,
+                };
+                (label, g.ids.clone())
+            })
+            .collect();
+        let active = groups.iter().position(|g| g.id == session.active_group()).unwrap_or(0);
+        (choices, active)
+    }
+
+    /// Zaglavlje AKTIVNOG albuma: naslov, "izvođač · godina · žanr", "N numera ·
+    /// trajanje · format · veličina" (+ naslov prozora i prekidač albuma).
     pub(super) fn update_album_header(&self) {
         let imp = self.imp();
         self.update_window_title();
         let Some((album, artist)) = imp.session.title_and_artist() else {
             return;
         };
+        self.update_album_switcher();
         let (line2, line3) = {
-            let files = imp.session.files();
-            let first = &files[0];
+            let files = imp.session.active_files();
+            let Some(first) = files.first() else { return };
             let mut l2 = vec![artist];
             l2.extend(first.year.clone().filter(|s| !s.trim().is_empty()));
             l2.extend(first.genre.clone().filter(|s| !s.trim().is_empty()));
@@ -34,11 +66,6 @@ impl FlacsmithWindow {
                 .map(|f| std::fs::metadata(&f.path).map(|m| m.len()).unwrap_or(f.file_size))
                 .sum();
             let mut l3 = vec![format!("{} track{}", n, if n == 1 { "" } else { "s" })];
-            // Više albuma u listi (npr. dva CUE-a "priča prva" / "priča druga").
-            let albums = crate::models::album_parts::album_titles(&files).len();
-            if albums > 1 {
-                l3.insert(0, format!("{albums} albums"));
-            }
             if total_ms > 0 {
                 l3.push(format_total_duration(total_ms));
             }
@@ -56,6 +83,103 @@ impl FlacsmithWindow {
         imp.album_title_label.set_label(&album);
         imp.album_artist_label.set_label(&line2);
         imp.album_meta_label.set_label(&line3);
+    }
+
+    /// Prekidač albuma gore desno u kartici ("Album 1 of 2 ▾") — vidljiv samo kad je u
+    /// listi više albuma. Meni: albumi sa ✓ kod aktivnog; izbor menja aktivni album
+    /// (kao i izbor numere u listi).
+    pub(super) fn setup_album_switcher(&self) {
+        let imp = self.imp();
+        let button = &imp.album_switcher;
+        button.add_css_class("flat");
+        button.add_css_class("album-switcher");
+        button.set_valign(gtk::Align::Start);
+        button.set_halign(gtk::Align::End);
+        button.set_tooltip_text(Some("Switch Album"));
+        button.set_visible(false);
+        let popover = gtk::Popover::new();
+        popover.add_css_class("menu");
+        button.set_popover(Some(&popover));
+        // Spisak se gradi pri otvaranju (nazivi su se možda promenili).
+        popover.connect_show(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |p| window.fill_album_switcher(p)
+        ));
+        // Gornji desni ugao podataka albuma, PREKO njih (overlay): tekst ima punu
+        // širinu — podaci su centrirani po visini omota, pa ga prekidač ne pokriva.
+        let info: gtk::Box = imp.album_info_box.get();
+        if let Some(row) = info.parent().and_downcast::<gtk::Box>() {
+            let overlay = gtk::Overlay::new();
+            overlay.set_hexpand(true);
+            row.insert_child_after(&overlay, info.prev_sibling().as_ref());
+            row.remove(&info);
+            overlay.set_child(Some(&info));
+            overlay.add_overlay(button);
+        }
+    }
+
+    fn fill_album_switcher(&self, popover: &gtk::Popover) {
+        let (albums, active) = self.album_choices();
+        let groups = self.imp().session.groups();
+        let list = gtk::ListBox::new();
+        list.set_selection_mode(gtk::SelectionMode::None);
+        list.add_css_class("album-switcher-list");
+        for (i, (label, ids)) in albums.iter().enumerate() {
+            let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            row_box.set_margin_top(6);
+            row_box.set_margin_bottom(6);
+            row_box.set_margin_start(6);
+            row_box.set_margin_end(6);
+            let ok = gtk::Image::from_icon_name("object-select-symbolic");
+            ok.set_opacity(if i == active { 1.0 } else { 0.0 });
+            let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            let title = gtk::Label::new(Some(label));
+            title.set_xalign(0.0);
+            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            title.set_max_width_chars(40);
+            let sub = gtk::Label::new(Some(&format!(
+                "{} track{}",
+                ids.len(),
+                if ids.len() == 1 { "" } else { "s" }
+            )));
+            sub.set_xalign(0.0);
+            sub.add_css_class("dim-label");
+            sub.add_css_class("caption");
+            text.append(&title);
+            text.append(&sub);
+            row_box.append(&ok);
+            row_box.append(&text);
+            list.append(&row_box);
+        }
+        list.connect_row_activated(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            #[weak]
+            popover,
+            move |_, row| {
+                if let Some(g) = groups.get(row.index() as usize) {
+                    window.imp().session.set_active_group(g.id);
+                }
+                popover.popdown();
+            }
+        ));
+        popover.set_child(Some(&list));
+    }
+
+    /// Prekidač: "Album N of M", vidljiv samo uz više albuma.
+    fn update_album_switcher(&self) {
+        let (albums, active) = self.album_choices();
+        let button = &self.imp().album_switcher;
+        button.set_visible(albums.len() > 1);
+        button.set_label(&format!("Album {} of {}", active + 1, albums.len()));
+    }
+
+    /// Aktivni album se promenio (prekidač, izbor numere): kartica, omot, izbor u listi.
+    pub(super) fn on_active_album_changed(&self) {
+        self.update_album_header();
+        self.update_cover_display();
+        self.select_active_album_in_list();
     }
 
     /// Cover thumbnail: klik za izbor slike + drop slike. Stage-uje cover u memoriji.
@@ -127,11 +251,11 @@ impl FlacsmithWindow {
             .filters(&filters)
             .default_filter(&filter)
             .build();
-        // Otvori u folderu albuma.
+        // Otvori u folderu aktivnog albuma.
         let album_dir = self
             .imp()
             .session
-            .files()
+            .active_files()
             .first()
             .and_then(|f| f.path.parent().map(gio::File::for_path));
         dialog.set_initial_folder(album_dir.as_ref());

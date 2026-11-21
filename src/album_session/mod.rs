@@ -1,6 +1,13 @@
 //! Stanje albuma koji se uređuje (model bez UI-ja): numere, sačuvano stanje
-//! tagova (snapshot), omot i "dirty". UI delovi samo slušaju signale:
-//! `files-changed`, `tags-changed`, `cover-changed` i `notify::dirty`.
+//! tagova (snapshot), albumi (grupe) sa omotom po albumu, aktivni album i "dirty".
+//! UI delovi samo slušaju signale: `files-changed`, `tags-changed`,
+//! `cover-changed`, `active-changed` i `notify::dirty`.
+//!
+//! Lista može da ima više albuma (ceo folder izvođača, dva CUE-a "priča prva/druga").
+//! Album = grupa numera određena pri dodavanju (`group_key`: naziv albuma + izvođač
+//! albuma, bez taga — folder) i NE menja se kad se tagovi promene. Aktivni album
+//! (izbor u listi / prekidač u kartici) je onaj čiji se omot i podaci prikazuju i
+//! na koji se alati primenjuju; Save upisuje svakom albumu njegov omot.
 
 mod imp;
 
@@ -35,6 +42,32 @@ impl CoverSource {
     pub fn is_some(&self) -> bool {
         *self != CoverSource::None
     }
+}
+
+/// Album u listi: id grupe i numere (redom kao u listi).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumGroup {
+    pub id: u32,
+    pub ids: Vec<u64>,
+}
+
+/// Ključ albuma pri dodavanju numere: naziv albuma + izvođač albuma (bez izvođača —
+/// folder albuma); bez naziva — folder albuma (`album_key`: CD1/CD2 su isti album).
+/// Bez obzira na velika slova, dijakritike i interpunkciju.
+pub fn group_key(f: &AudioFile) -> String {
+    use crate::models::audio_file::{album_key, fold_artist_name};
+    let folder = || album_key(&f.path).to_string_lossy().to_string();
+    let album = f.album.as_deref().map(fold_artist_name).unwrap_or_default();
+    if album.is_empty() {
+        return format!("dir:{}", folder());
+    }
+    let by = f
+        .album_artist
+        .as_deref()
+        .map(fold_artist_name)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(folder);
+    format!("{album}|{by}")
 }
 
 impl Default for AlbumSession {
@@ -73,16 +106,73 @@ impl AlbumSession {
         self.imp().files.borrow().iter().any(|f| f.cue_track.is_some())
     }
 
+    /// Omot aktivnog albuma.
     pub fn cover(&self) -> CoverSource {
-        self.imp().cover.borrow().clone()
+        self.cover_of(self.imp().active.get())
     }
 
-    /// Bajtovi omota (slika sa diska ili embedovan omot).
-    pub fn cover_bytes(&self) -> Option<Vec<u8>> {
-        match self.cover() {
+    pub fn cover_of(&self, group: u32) -> CoverSource {
+        self.imp().covers.borrow().get(&group).cloned().unwrap_or_default()
+    }
+
+    /// Bajtovi omota albuma (slika sa diska ili embedovan omot).
+    pub fn cover_bytes_of(&self, group: u32) -> Option<Vec<u8>> {
+        match self.cover_of(group) {
             CoverSource::None => None,
             CoverSource::Embedded(src) => AudioFile::read_embedded_cover(&src),
             CoverSource::Folder(p) | CoverSource::Staged(p) => std::fs::read(p).ok(),
+        }
+    }
+
+    // ── Albumi (grupe) ───────────────────────────────────────────────────────
+
+    /// Albumi redom kako su u listi.
+    pub fn groups(&self) -> Vec<AlbumGroup> {
+        let imp = self.imp();
+        let files = imp.files.borrow();
+        let group_of = imp.group_of.borrow();
+        let mut out: Vec<AlbumGroup> = Vec::new();
+        for f in files.iter() {
+            let Some(&g) = group_of.get(&f.id) else { continue };
+            match out.iter_mut().find(|a| a.id == g) {
+                Some(a) => a.ids.push(f.id),
+                None => out.push(AlbumGroup { id: g, ids: vec![f.id] }),
+            }
+        }
+        out
+    }
+
+    pub fn group_of(&self, file_id: u64) -> Option<u32> {
+        self.imp().group_of.borrow().get(&file_id).copied()
+    }
+
+    /// Aktivni album (0 = prazna lista).
+    pub fn active_group(&self) -> u32 {
+        self.imp().active.get()
+    }
+
+    /// Numere aktivnog albuma.
+    pub fn active_files(&self) -> Vec<AudioFile> {
+        self.files_of(self.active_group())
+    }
+
+    pub fn files_of(&self, group: u32) -> Vec<AudioFile> {
+        let imp = self.imp();
+        let group_of = imp.group_of.borrow();
+        imp.files
+            .borrow()
+            .iter()
+            .filter(|f| group_of.get(&f.id) == Some(&group))
+            .cloned()
+            .collect()
+    }
+
+    /// Izaberi aktivni album (izbor numere u listi, prekidač u kartici).
+    pub fn set_active_group(&self, group: u32) {
+        let exists = self.imp().group_keys.borrow().iter().any(|(g, _)| *g == group);
+        if exists && self.imp().active.replace(group) != group {
+            self.emit_by_name::<()>("active-changed", &[]);
+            self.emit_by_name::<()>("cover-changed", &[]);
         }
     }
 
@@ -136,9 +226,9 @@ impl AlbumSession {
         }
     }
 
-    /// Naslov albuma i izvođač za prikaz (iz prve numere).
+    /// Naslov aktivnog albuma i izvođač za prikaz (iz njegove prve numere).
     pub fn title_and_artist(&self) -> Option<(String, String)> {
-        let files = self.imp().files.borrow();
+        let files = self.active_files();
         let first = files.first()?;
         let nonempty = |o: &Option<String>| o.clone().filter(|s| !s.trim().is_empty());
         Some((
@@ -185,13 +275,10 @@ impl AlbumSession {
             imp.original_names.replace(paths);
         }
 
-        // Omot: prvo dodavanje u prazan album ga traži; dodavanje u album sa predlogom
-        // iz foldera može doneti embedovan omot (on pobeđuje predlog).
-        let cover_untouched = *imp.cover.borrow() == *imp.saved_cover.borrow();
-        if cover_untouched && !matches!(*imp.cover.borrow(), CoverSource::Embedded(_)) {
-            self.detect_cover();
-            imp.saved_cover.replace(imp.cover.borrow().clone());
-        }
+        self.assign_groups();
+        // Omot po albumu: novi album ga traži; dodavanje u album sa predlogom iz
+        // foldera može doneti embedovan omot (on pobeđuje predlog). Ručni izbor ostaje.
+        self.detect_covers();
         self.emit_by_name::<()>("files-changed", &[]);
         self.update_dirty();
         added
@@ -203,13 +290,9 @@ impl AlbumSession {
         let imp = self.imp();
         imp.files.borrow_mut().clear();
         imp.snapshot.borrow_mut().clear();
-        let old_cover = imp.cover.replace(CoverSource::None);
-        imp.saved_cover.replace(CoverSource::None);
+        self.reset_groups();
         let added = self.add(new_files);
-        // `add` javlja omot samo kad ga nađe; stari omot koji je nestao javljamo ovde.
-        if old_cover != CoverSource::None && *imp.cover.borrow() == CoverSource::None {
-            self.emit_by_name::<()>("cover-changed", &[]);
-        }
+        self.emit_by_name::<()>("cover-changed", &[]);
         if added == 0 {
             self.emit_by_name::<()>("files-changed", &[]);
             self.update_dirty();
@@ -237,8 +320,10 @@ impl AlbumSession {
             files.is_empty()
         };
         if empty {
-            imp.saved_cover.replace(CoverSource::None);
-            self.set_cover_source(CoverSource::None);
+            self.reset_groups();
+            self.emit_by_name::<()>("cover-changed", &[]);
+        } else {
+            self.prune_groups(ids);
         }
         self.emit_by_name::<()>("files-changed", &[]);
         self.update_dirty();
@@ -249,8 +334,8 @@ impl AlbumSession {
         let imp = self.imp();
         imp.files.borrow_mut().clear();
         imp.snapshot.borrow_mut().clear();
-        imp.saved_cover.replace(CoverSource::None);
-        self.set_cover_source(CoverSource::None);
+        self.reset_groups();
+        self.emit_by_name::<()>("cover-changed", &[]);
         self.emit_by_name::<()>("files-changed", &[]);
         self.update_dirty();
     }
@@ -270,8 +355,12 @@ impl AlbumSession {
 
     /// Odbacuje sve nesačuvane izmene: tagove i omot.
     pub fn revert(&self) {
-        let saved = self.imp().saved_cover.borrow().clone();
-        self.set_cover_source(saved);
+        let imp = self.imp();
+        let saved = imp.saved_covers.borrow().clone();
+        if *imp.covers.borrow() != saved {
+            imp.covers.replace(saved);
+            self.emit_by_name::<()>("cover-changed", &[]);
+        }
         self.revert_tags();
     }
 
@@ -305,7 +394,7 @@ impl AlbumSession {
     /// Posle uspešnog upisa: trenutno stanje postaje sačuvano. ARTIST u snapshot-u je
     /// EFEKTIVNA vrednost (ono što je upisano: za ne-VA = album artist), dok
     /// `f.artist` u memoriji ostaje prazan da i dalje prati album artist.
-    pub fn mark_saved(&self, wrote_cover: bool) {
+    pub fn mark_saved(&self, wrote_cover: &HashSet<u32>) {
         let imp = self.imp();
         {
             let files = imp.files.borrow();
@@ -317,43 +406,138 @@ impl AlbumSession {
                 snap.insert(f.id, entry);
             }
         }
-        if wrote_cover {
-            let first = imp.files.borrow().first().map(|f| f.path.clone());
-            self.set_cover_source(first.map(CoverSource::Embedded).unwrap_or_default());
+        // Upisan omot je sada embedovan u numere tog albuma.
+        let before = self.cover();
+        for g in self.groups().into_iter().filter(|g| wrote_cover.contains(&g.id)) {
+            let first = imp.files.borrow().iter().find(|f| f.id == g.ids[0]).map(|f| f.path.clone());
+            if let Some(p) = first {
+                imp.covers.borrow_mut().insert(g.id, CoverSource::Embedded(p));
+            }
         }
-        imp.saved_cover.replace(imp.cover.borrow().clone());
+        imp.saved_covers.replace(imp.covers.borrow().clone());
+        if self.cover() != before {
+            self.emit_by_name::<()>("cover-changed", &[]);
+        }
         self.update_dirty();
     }
 
-    /// Omot sa diska (pending do Save). Ručni izbor pobeđuje embedovan omot.
+    /// Omot sa diska za AKTIVNI album (pending do Save). Ručni izbor pobeđuje
+    /// embedovan omot.
     pub fn set_cover(&self, path: PathBuf) {
-        self.set_cover_source(CoverSource::Staged(path));
+        self.set_cover_for(self.active_group(), path);
+    }
+
+    /// Omot sa diska za album `group` (pending do Save).
+    pub fn set_cover_for(&self, group: u32, path: PathBuf) {
+        if group == 0 {
+            return;
+        }
+        let cover = CoverSource::Staged(path);
+        let changed = self.imp().covers.borrow().get(&group) != Some(&cover);
+        if changed {
+            self.imp().covers.borrow_mut().insert(group, cover);
+            if group == self.active_group() {
+                self.emit_by_name::<()>("cover-changed", &[]);
+            }
+        }
         self.update_dirty();
     }
 
     // ── Interno ──────────────────────────────────────────────────────────────
 
-    fn set_cover_source(&self, cover: CoverSource) {
-        let changed = *self.imp().cover.borrow() != cover;
-        if changed {
-            self.imp().cover.replace(cover);
-            self.emit_by_name::<()>("cover-changed", &[]);
+    fn reset_groups(&self) {
+        let imp = self.imp();
+        imp.group_of.borrow_mut().clear();
+        imp.group_keys.borrow_mut().clear();
+        imp.covers.borrow_mut().clear();
+        imp.saved_covers.borrow_mut().clear();
+        imp.active.set(0);
+    }
+
+    /// Nove numere u album: postojeći album istog ključa ili novi. Bez aktivnog →
+    /// prvi album u listi.
+    fn assign_groups(&self) {
+        let imp = self.imp();
+        {
+            let files = imp.files.borrow();
+            let mut group_of = imp.group_of.borrow_mut();
+            let mut keys = imp.group_keys.borrow_mut();
+            let new: Vec<&AudioFile> = files.iter().filter(|f| !group_of.contains_key(&f.id)).collect();
+            for f in new {
+                let key = group_key(f);
+                let g = match keys.iter().find(|(_, k)| *k == key) {
+                    Some((g, _)) => *g,
+                    None => {
+                        let g = imp.next_group.get() + 1;
+                        imp.next_group.set(g);
+                        keys.push((g, key));
+                        g
+                    }
+                };
+                group_of.insert(f.id, g);
+            }
+        }
+        let active = imp.active.get();
+        if active == 0 || !self.groups().iter().any(|g| g.id == active) {
+            if let Some(first) = self.groups().first() {
+                imp.active.set(first.id);
+                self.emit_by_name::<()>("active-changed", &[]);
+            }
         }
     }
 
-    /// Omot novog albuma: embedovan u fajl → `cover.jpg`/`folder.jpg`… u folderu.
-    fn detect_cover(&self) {
-        let (embedded, dir) = {
-            let files = self.imp().files.borrow();
-            (
-                files.iter().find(|f| f.has_embedded_cover).map(|f| f.path.clone()),
-                files.first().and_then(|f| f.path.parent().map(Path::to_path_buf)),
-            )
-        };
-        if let Some(src) = embedded {
-            self.set_cover_source(CoverSource::Embedded(src));
-        } else if let Some(img) = dir.as_deref().and_then(find_folder_cover) {
-            self.set_cover_source(CoverSource::Folder(img));
+    /// Uklonjene numere: prazni albumi nestaju (sa omotom); aktivni → prvi preostali.
+    fn prune_groups(&self, removed: &HashSet<u64>) {
+        let imp = self.imp();
+        {
+            let mut group_of = imp.group_of.borrow_mut();
+            for id in removed {
+                group_of.remove(id);
+            }
+        }
+        let alive: HashSet<u32> = self.groups().iter().map(|g| g.id).collect();
+        imp.group_keys.borrow_mut().retain(|(g, _)| alive.contains(g));
+        imp.covers.borrow_mut().retain(|g, _| alive.contains(g));
+        imp.saved_covers.borrow_mut().retain(|g, _| alive.contains(g));
+        if !alive.contains(&imp.active.get()) {
+            if let Some(first) = self.groups().first() {
+                imp.active.set(first.id);
+                self.emit_by_name::<()>("active-changed", &[]);
+                self.emit_by_name::<()>("cover-changed", &[]);
+            }
+        }
+    }
+
+    /// Omot za albume bez njega (i bez ručnog izbora): embedovan u numeru albuma →
+    /// slika iz foldera (`folder_covers`). Predlog — postaje i sačuvano stanje.
+    fn detect_covers(&self) {
+        let imp = self.imp();
+        let before = self.cover();
+        let mut need: Vec<(u32, PathBuf)> = Vec::new();
+        for g in self.groups() {
+            let cur = self.cover_of(g.id);
+            let saved = imp.saved_covers.borrow().get(&g.id).cloned().unwrap_or_default();
+            if cur != saved || matches!(cur, CoverSource::Embedded(_)) {
+                continue;
+            }
+            let files = self.files_of(g.id);
+            if let Some(src) = files.iter().find(|f| f.has_embedded_cover) {
+                let c = CoverSource::Embedded(src.path.clone());
+                imp.covers.borrow_mut().insert(g.id, c.clone());
+                imp.saved_covers.borrow_mut().insert(g.id, c);
+            } else if !cur.is_some() {
+                if let Some(dir) = files.first().and_then(|f| f.path.parent().map(Path::to_path_buf)) {
+                    need.push((g.id, dir));
+                }
+            }
+        }
+        for (g, img) in folder_covers(&need) {
+            let c = CoverSource::Folder(img);
+            imp.covers.borrow_mut().insert(g, c.clone());
+            imp.saved_covers.borrow_mut().insert(g, c);
+        }
+        if self.cover() != before {
+            self.emit_by_name::<()>("cover-changed", &[]);
         }
     }
 
@@ -367,7 +551,7 @@ impl AlbumSession {
     /// Ima li izmena za upis: tagovi vs snapshot, ili omot koji je izabrao korisnik.
     fn compute_dirty(&self) -> bool {
         let imp = self.imp();
-        if *imp.cover.borrow() != *imp.saved_cover.borrow() {
+        if *imp.covers.borrow() != *imp.saved_covers.borrow() {
             return true;
         }
         let files = imp.files.borrow();
@@ -424,6 +608,13 @@ impl AlbumSession {
         })
     }
 
+    pub fn connect_active_changed<F: Fn(&Self) + 'static>(&self, f: F) -> glib::SignalHandlerId {
+        self.connect_local("active-changed", false, move |args| {
+            f(&args[0].get::<Self>().unwrap());
+            None
+        })
+    }
+
     pub fn connect_dirty_notify<F: Fn(&Self) + 'static>(&self, f: F) -> glib::SignalHandlerId {
         self.connect_notify_local(Some("dirty"), move |s, _| f(s))
     }
@@ -453,6 +644,91 @@ fn sort_files(files: &mut [AudioFile]) {
             .then(a.track_number.unwrap_or(0).cmp(&b.track_number.unwrap_or(0)))
             .then_with(|| natural_cmp(&a.filename, &b.filename))
     });
+}
+
+/// Slika iz foldera za albume bez omota (`(album, folder njegove prve numere)`,
+/// redom kao u listi):
+/// 1. `cover.jpg` / `folder.jpg`… u folderu albuma;
+/// 2. inače slike u folderu albuma — ili u folderu iznad, kad je u njemu više albuma
+///    (posebni albumi iz CUE-a u podfolderima): jedna slika za jedan album, ili
+///    tačno onoliko slika koliko albuma, sa različitim brojem u imenu ("Koncert1.jpg",
+///    "Koncert2.jpg") → redom po broju.
+fn folder_covers(need: &[(u32, PathBuf)]) -> Vec<(u32, PathBuf)> {
+    let mut out = Vec::new();
+    let mut rest: Vec<(u32, PathBuf)> = Vec::new();
+    for (g, dir) in need {
+        match find_folder_cover(dir) {
+            Some(img) => out.push((*g, img)),
+            None => rest.push((*g, dir.clone())),
+        }
+    }
+    // Folder slika za svaki preostali album: njegov folder ako ima slika, inače
+    // folder iznad ako ga deli sa još nekim albumom.
+    let shared_parent = |dir: &Path| {
+        let parent = dir.parent();
+        parent.is_some() && rest.iter().filter(|(_, d)| d.parent() == parent).count() > 1
+    };
+    let mut buckets: Vec<(PathBuf, Vec<u32>)> = Vec::new();
+    for (g, dir) in &rest {
+        let img_dir = if !images_in(dir).is_empty() {
+            Some(dir.clone())
+        } else if shared_parent(dir) {
+            dir.parent().map(Path::to_path_buf)
+        } else {
+            None
+        };
+        let Some(img_dir) = img_dir else { continue };
+        match buckets.iter_mut().find(|(d, _)| *d == img_dir) {
+            Some((_, gs)) => gs.push(*g),
+            None => buckets.push((img_dir, vec![*g])),
+        }
+    }
+    for (dir, groups) in buckets {
+        let imgs = images_in(&dir);
+        if groups.len() == 1 && imgs.len() == 1 {
+            out.push((groups[0], imgs[0].clone()));
+            continue;
+        }
+        if imgs.len() != groups.len() {
+            continue;
+        }
+        let mut numbered: Vec<(u64, PathBuf)> =
+            imgs.iter().filter_map(|p| Some((trailing_number(p)?, p.clone()))).collect();
+        numbered.sort();
+        numbered.dedup_by_key(|(n, _)| *n);
+        if numbered.len() == groups.len() {
+            out.extend(groups.into_iter().zip(numbered.into_iter().map(|(_, p)| p)));
+        }
+    }
+    out
+}
+
+/// Slike u folderu (jpg, png, webp), prirodnim redom.
+fn images_in(dir: &Path) -> Vec<PathBuf> {
+    let mut imgs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|r| {
+            r.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file())
+                .filter(|p| {
+                    p.extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| ["jpg", "jpeg", "png", "webp"].contains(&e.to_lowercase().as_str()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    imgs.sort_by(|a, b| {
+        crate::sidebar::file_types::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy())
+    });
+    imgs
+}
+
+/// Broj na kraju imena slike ("NovogodisnjiKoncert2" → 2, "scan_01" → 1).
+fn trailing_number(p: &Path) -> Option<u64> {
+    let stem = p.file_stem()?.to_str()?;
+    let digits: String = stem.chars().rev().take_while(|c| c.is_ascii_digit()).collect();
+    digits.chars().rev().collect::<String>().parse().ok()
 }
 
 /// Slika omota u folderu albuma (cover / folder / front / album; jpg, png, webp).
@@ -552,7 +828,7 @@ mod tests {
         assert_eq!(s.files()[0].title.as_deref(), Some("A"));
 
         s.edit(|f| f[0].year = Some("1991".into()));
-        s.mark_saved(false);
+        s.mark_saved(&HashSet::new());
         assert!(!s.is_dirty());
         s.revert_tags();
         assert_eq!(s.files()[0].year.as_deref(), Some("1991"));
@@ -566,7 +842,7 @@ mod tests {
         s.add(vec![t]);
         // Upis bi popunio ARTIST iz Album Artist-a → to je nesačuvana izmena.
         assert!(s.is_dirty());
-        s.mark_saved(false);
+        s.mark_saved(&HashSet::new());
         assert!(!s.is_dirty());
         assert_eq!(s.files()[0].artist, None);
     }
@@ -589,6 +865,62 @@ mod tests {
         assert_eq!(s.cover(), CoverSource::Folder(dir.join("Cover.JPG")));
         assert!(!s.is_dirty());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn albums_have_their_own_cover_and_active_album() {
+        let dir = std::env::temp_dir().join(format!("flacsmith-groups-{}", std::process::id()));
+        let (a_dir, b_dir) = (dir.join("prva"), dir.join("druga"));
+        std::fs::create_dir_all(&a_dir).unwrap();
+        std::fs::create_dir_all(&b_dir).unwrap();
+        // Slike u folderu iznad (posebni albumi iz CUE-a), redom po broju.
+        std::fs::write(dir.join("Koncert2.jpg"), b"x").unwrap();
+        std::fs::write(dir.join("Koncert1.jpg"), b"x").unwrap();
+        let mut a = track("a", 1, "A");
+        a.path = a_dir.join("01.flac");
+        a.album = Some("Koncert, priča prva".into());
+        let mut b = track("b", 1, "B");
+        b.path = b_dir.join("01.flac");
+        b.album = Some("Koncert, priča druga".into());
+        let (a_id, b_id) = (a.id, b.id);
+        let s = AlbumSession::new();
+        s.add(vec![a, b]);
+        let groups = s.groups();
+        assert_eq!(groups.len(), 2);
+        let (ga, gb) = (s.group_of(a_id).unwrap(), s.group_of(b_id).unwrap());
+        assert_eq!(s.cover_of(ga), CoverSource::Folder(dir.join("Koncert1.jpg")));
+        assert_eq!(s.cover_of(gb), CoverSource::Folder(dir.join("Koncert2.jpg")));
+        assert!(!s.is_dirty());
+
+        // Omot ide samo aktivnom albumu.
+        s.set_active_group(gb);
+        s.set_cover(PathBuf::from("/nonexistent/new.png"));
+        assert_eq!(s.cover_of(gb), CoverSource::Staged(PathBuf::from("/nonexistent/new.png")));
+        assert_eq!(s.cover_of(ga), CoverSource::Folder(dir.join("Koncert1.jpg")));
+        assert!(s.is_dirty());
+
+        // Promena naziva albuma ne menja grupu.
+        s.edit(|f| f.iter_mut().for_each(|f| f.album = Some("Isti".into())));
+        assert_eq!(s.groups().len(), 2);
+
+        // Uklonjen aktivni album → aktivan je preostali.
+        s.remove(&[b_id].into_iter().collect());
+        assert_eq!(s.active_group(), ga);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn same_album_in_disc_folders_is_one_group() {
+        let mut a = track("Album/CD1", 1, "A");
+        a.disc_number = Some(1);
+        let mut b = track("Album/CD2", 1, "B");
+        b.disc_number = Some(2);
+        let mut other = track("Other", 1, "C");
+        other.album_artist = Some("Someone Else".into());
+        let s = AlbumSession::new();
+        s.add(vec![a, b, other]);
+        assert_eq!(s.groups().len(), 2);
+        assert_eq!(s.groups()[0].ids.len(), 2);
     }
 
     #[test]

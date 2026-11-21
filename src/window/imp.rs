@@ -119,6 +119,8 @@ pub struct FlacsmithWindow {
     pub delete_originals_button: TemplateChild<gtk::Button>,
     /// Convert… u traci akcija (istaknuto kad format traži konverziju).
     pub convert_button: gtk::Button,
+    /// Prekidač albuma u kartici ("Album 1 of 2 ▾") — više albuma u listi.
+    pub album_switcher: gtk::MenuButton,
     #[template_child]
     pub actions_top: TemplateChild<gtk::Box>,
     #[template_child]
@@ -203,7 +205,8 @@ pub struct FlacsmithWindow {
     /// Putanje nekonvertovanih fajlova (ostaju u albumu posle konverzije).
     pub pending_unconverted: RefCell<Vec<std::path::PathBuf>>,
     /// Izabran omot koji posle reload-a (konverzija dela albuma) ostaje nesačuvana izmena.
-    pub pending_cover: RefCell<Option<std::path::PathBuf>>,
+    /// Po albumu: (putanje njegovih numera posle konverzije, izabrana slika).
+    pub pending_cover: RefCell<Vec<(std::collections::HashSet<std::path::PathBuf>, std::path::PathBuf)>>,
     /// FileMonitor-i na roditeljskim folderima učitanih fajlova — uklanjaju redove
     /// kad fajl nestane sa diska (i vraćaju na empty ekran kad svi nestanu).
     pub dir_monitors: RefCell<Vec<gtk::gio::FileMonitor>>,

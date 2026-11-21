@@ -559,6 +559,46 @@ pub fn effective_track_artist(f: &AudioFile) -> Option<String> {
     }
 }
 
+/// `Original/` folderi koje je konverzija mogla da ostavi za numeru (postojeći):
+/// 1. pored numere (obična konverzija u isti folder);
+/// 2. u folderu albuma iznad `CD1/`, `CD2/` (CUE diskovi);
+/// 3. u folderu iznad podfoldera po nazivu albuma (dva CUE-a "priča prva/druga" u
+///    jednom folderu → `Album/priča prva/…`, originali u `Album/Original/`) — samo ako
+///    je u tom `Original/` CUE čiji naslov daje baš ime ovog podfoldera (inače bi kanta
+///    ponudila brisanje tuđeg `Original/` foldera).
+pub fn original_dirs_for(path: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut push = |d: PathBuf| {
+        if !out.contains(&d) && d.is_dir() {
+            out.push(d);
+        }
+    };
+    let Some(dir) = path.parent() else { return out };
+    push(dir.join("Original"));
+    push(album_key(path).join("Original"));
+    if let (Some(name), Some(up)) = (dir.file_name(), dir.parent()) {
+        let original = up.join("Original");
+        let name = name.to_string_lossy();
+        if original.is_dir() && cue_titles_in(&original).iter().any(|t| sanitize_filename(t) == name) {
+            push(original);
+        }
+    }
+    out
+}
+
+/// Naslovi albuma (TITLE) svih `.cue` fajlova u folderu.
+fn cue_titles_in(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .map(|r| {
+            r.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cue")))
+                .filter_map(|p| CueSheet::from_path(&p)?.title)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Folder albuma kome fajl pripada: roditeljski folder, a za podfolder diska
 /// (`CD1`, `Disc 2`, `disk_3`) ili CUE podfolder (`cue`) — folder iznad.
 /// Služi da se odluči da li novo dodavanje pripada albumu koji je već u listi.
@@ -758,6 +798,30 @@ mod album_key_tests {
         fill_disc_from_folder(&mut h);
         assert_eq!(h.disc_number, None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod original_dirs_tests {
+    use super::*;
+
+    #[test]
+    fn originals_of_separate_albums_are_one_folder_up() {
+        let root = std::env::temp_dir().join(format!("flacsmith-orig-{}", std::process::id()));
+        let album = root.join("Novogodišnji koncert, priča prva");
+        let other = root.join("Nešto drugo");
+        std::fs::create_dir_all(&album).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::create_dir_all(root.join("Original")).unwrap();
+        std::fs::write(
+            root.join("Original").join("a.cue"),
+            "TITLE \"Novogodišnji koncert, priča prva\"\nFILE \"a.wv\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n",
+        )
+        .unwrap();
+        assert_eq!(original_dirs_for(&album.join("01 - Kad odem.flac")), [root.join("Original")]);
+        // Podfolder koji nije nastao iz tog CUE-a ne vidi tuđi `Original/`.
+        assert!(original_dirs_for(&other.join("01.flac")).is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
 

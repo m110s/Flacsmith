@@ -25,21 +25,27 @@ impl FlacsmithWindow {
         imp.selected_profile.replace(selected_profile);
         self.set_converting(true);
 
-        // Efektivni cover za output:
+        // Omot za izlaz, po albumu (više albuma u listi → svaki svoj):
         // 1. Eksplicitno postavljen fajl (cover.jpg, DnD) → koristimo direktno.
-        // 2. Embedded cover u FLAC-u → izvučemo u temp fajl jednom pre konverzije
+        // 2. Embedded cover → izvučemo u temp fajl jednom pre konverzije
         //    (ffmpeg bi bio spor čitajući ceo veliki FLAC za svaku numeru).
         // 3. Ništa → bez cover-a u izlazu.
-        let effective_cover = match imp.session.cover() {
-            CoverSource::Staged(p) | CoverSource::Folder(p) => Some(p),
-            CoverSource::Embedded(src) => AudioFile::read_embedded_cover(&src).and_then(|bytes| {
-                let ext = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "png" } else { "jpg" };
-                let tmp = std::env::temp_dir().join(format!("flacsmith_cover.{}", ext));
-                std::fs::write(&tmp, &bytes).ok()?;
-                Some(tmp)
-            }),
-            CoverSource::None => None,
-        };
+        let mut covers: std::collections::HashMap<u64, PathBuf> = Default::default();
+        for g in imp.session.groups() {
+            let path = match imp.session.cover_of(g.id) {
+                CoverSource::Staged(p) | CoverSource::Folder(p) => Some(p),
+                CoverSource::Embedded(src) => AudioFile::read_embedded_cover(&src).and_then(|bytes| {
+                    let ext = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "png" } else { "jpg" };
+                    let tmp = std::env::temp_dir().join(format!("flacsmith_cover_{}.{}", g.id, ext));
+                    std::fs::write(&tmp, &bytes).ok()?;
+                    Some(tmp)
+                }),
+                CoverSource::None => None,
+            };
+            if let Some(p) = path {
+                covers.extend(g.ids.iter().map(|id| (*id, p.clone())));
+            }
+        }
 
         // ── IN-PLACE tok (jedini) ─────────────────────────────────────────────
         // Originali se MOVE-uju u `root/Original/`, konverzija piše u prazan root,
@@ -71,9 +77,19 @@ impl FlacsmithWindow {
             }
         }
 
-        // Više albuma u listi (različiti ALBUM nazivi) → svaki u svoj podfolder.
-        let separate_albums =
-            crate::models::album_parts::album_titles(&imp.session.files()).len() > 1;
+        // Više albuma u ISTOM folderu (dva CUE-a "priča prva/druga") → svaki u svoj
+        // podfolder. Po folderu, ne po listi: drugi album u listi (drugi folder, drugi
+        // izvođač) ne sme da pošalje CUE album u podfolder.
+        let separate_dirs: HashSet<PathBuf> = {
+            let mut by_dir: HashMap<PathBuf, HashSet<u32>> = HashMap::new();
+            for f in imp.session.files().iter() {
+                if let (Some(dir), Some(g)) = (f.path.parent(), imp.session.group_of(f.id)) {
+                    by_dir.entry(dir.to_path_buf()).or_default().insert(g);
+                }
+            }
+            by_dir.into_iter().filter(|(_, g)| g.len() > 1).map(|(d, _)| d).collect()
+        };
+        let separate = |af: &AudioFile| af.path.parent().is_some_and(|d| separate_dirs.contains(d));
 
         // Izlazni fajlovi ne smeju da pregaze postojeće (osim izvora, koji se pre
         // konverzije premeštaju u `Original/`) ni jedan drugi.
@@ -81,7 +97,7 @@ impl FlacsmithWindow {
             let sources: HashSet<&Path> = selected.iter().map(|f| f.path.as_path()).collect();
             let mut outputs: HashSet<PathBuf> = HashSet::new();
             for af in &selected {
-                let out = af.output_dir(separate_albums).join(format!("{}.{}", af.output_stem(), ext));
+                let out = af.output_dir(separate(af)).join(format!("{}.{}", af.output_stem(), ext));
                 let taken = (out.exists() && !sources.contains(out.as_path())) || !outputs.insert(out.clone());
                 if taken {
                     self.set_converting(false);
@@ -119,7 +135,7 @@ impl FlacsmithWindow {
 
         'outer: for af in selected {
             let root = af.path.parent().unwrap_or(Path::new(".")).to_path_buf();
-            let out_dir = af.output_dir(separate_albums);
+            let out_dir = af.output_dir(separate(&af));
             if let Err(e) = std::fs::create_dir_all(&out_dir) {
                 move_error = Some(format!("Failed to create {}: {}", out_dir.display(), e));
                 break 'outer;
@@ -167,6 +183,31 @@ impl FlacsmithWindow {
             return;
         }
 
+        // Izabran omot (po albumu) se ugrađuje samo u konvertovane numere — ako deo
+        // albuma nije konvertovan, posle reload-a ostaje nesačuvana izmena (Save ga
+        // upisuje i u ostale). Album se posle reload-a prepoznaje po putanjama numera.
+        {
+            let outputs: HashMap<u64, PathBuf> = tasks.iter().map(|(f, out)| (f.id, out.clone())).collect();
+            let files = imp.session.files().clone();
+            let pending = imp
+                .session
+                .groups()
+                .into_iter()
+                .filter_map(|g| match imp.session.cover_of(g.id) {
+                    CoverSource::Staged(p) => {
+                        let paths = files
+                            .iter()
+                            .filter(|f| g.ids.contains(&f.id))
+                            .map(|f| outputs.get(&f.id).cloned().unwrap_or_else(|| f.path.clone()))
+                            .collect();
+                        Some((paths, p))
+                    }
+                    _ => None,
+                })
+                .collect();
+            imp.pending_cover.replace(pending);
+        }
+
         // Zapamti stanje za monitor (reload + brisanje originala).
         imp.pending_original_dirs
             .replace(roots.iter().map(|r| r.join("Original")).collect());
@@ -175,7 +216,7 @@ impl FlacsmithWindow {
         let engine = ConversionEngine::new_in_place(
             tasks,
             selected_profile,
-            effective_cover,
+            covers,
             settings.clean_foreign_tags,
             settings.preserve_prefixes(),
         );
@@ -236,14 +277,15 @@ impl FlacsmithWindow {
                                 .into_iter()
                                 .filter(|p| p.exists())
                                 .collect();
+                            if success_count == 0 {
+                                imp.pending_cover.borrow_mut().clear();
+                            }
                             if success_count > 0 {
                                 let mut reload = engine.get_successful_output_paths();
-                                // Izabran omot je ugrađen samo u konvertovane — ostaje
-                                // nesačuvana izmena da ga Save upiše i u ostale.
-                                if !unconverted.is_empty() {
-                                    if let CoverSource::Staged(p) = imp.session.cover() {
-                                        imp.pending_cover.replace(Some(p));
-                                    }
+                                // Izabran omot je ugrađen samo u konvertovane — ako je
+                                // sve konvertovano, nema šta da ostane izmena.
+                                if unconverted.is_empty() {
+                                    imp.pending_cover.borrow_mut().clear();
                                 }
                                 reload.extend(unconverted);
                                 window.reload_after_conversion(reload);
@@ -298,16 +340,15 @@ impl FlacsmithWindow {
     /// `Original/` folderi albuma: tu konverzija ostavlja originale (pored konvertovanih
     /// numera). Važi i posle ponovnog otvaranja albuma, ne samo odmah posle konverzije.
     pub(super) fn original_dirs(&self) -> Vec<PathBuf> {
+        // Po folderu numera (ne po numeri — CUE se čita, a poziva se često).
+        let mut seen: std::collections::HashSet<PathBuf> = Default::default();
         let mut dirs: Vec<PathBuf> = Vec::new();
         for f in self.imp().session.files().iter() {
-            // Pored fajla, ili u folderu albuma (konverzija CUE diskova u `CD1/`, `CD2/`
-            // ostavlja originale u `Album/Original/`).
-            let candidates = [
-                f.path.parent().map(|p| p.join("Original")),
-                Some(crate::models::audio_file::album_key(&f.path).join("Original")),
-            ];
-            for d in candidates.into_iter().flatten() {
-                if !dirs.contains(&d) && d.is_dir() {
+            if !f.path.parent().is_some_and(|p| seen.insert(p.to_path_buf())) {
+                continue;
+            }
+            for d in crate::models::audio_file::original_dirs_for(&f.path) {
+                if !dirs.contains(&d) {
                     dirs.push(d);
                 }
             }

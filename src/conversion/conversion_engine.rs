@@ -1,6 +1,7 @@
 use crate::conversion::AudioConverter;
 use crate::models::{AudioFile, ConversionProfile};
 use rayon::prelude::*;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -25,7 +26,8 @@ pub struct ConversionTask {
 pub struct ConversionEngine {
     tasks: Arc<Mutex<Vec<ConversionTask>>>,
     profile: ConversionProfile,
-    cover_path: Option<PathBuf>,
+    /// Omot po numeri (id → slika) — više albuma u listi, svaki svoj omot.
+    covers: Arc<HashMap<u64, PathBuf>>,
     clean_foreign_tags: bool,
     preserve_prefixes: Vec<String>,
     start_time: Arc<Mutex<Option<Instant>>>,
@@ -39,7 +41,7 @@ impl ConversionEngine {
     pub fn new_in_place(
         files_with_outputs: Vec<(AudioFile, PathBuf)>,
         profile: ConversionProfile,
-        cover_path: Option<PathBuf>,
+        covers: HashMap<u64, PathBuf>,
         clean_foreign_tags: bool,
         preserve_prefixes: Vec<String>,
     ) -> Self {
@@ -55,7 +57,7 @@ impl ConversionEngine {
         Self {
             tasks: Arc::new(Mutex::new(tasks)),
             profile,
-            cover_path,
+            covers: Arc::new(covers),
             clean_foreign_tags,
             preserve_prefixes,
             start_time: Arc::new(Mutex::new(None)),
@@ -65,7 +67,7 @@ impl ConversionEngine {
     pub fn start(&self, thread_count: u32) {
         let tasks = Arc::clone(&self.tasks);
         let profile = self.profile;
-        let cover_path = self.cover_path.clone();
+        let covers = Arc::clone(&self.covers);
         let clean = self.clean_foreign_tags;
         let preserve = self.preserve_prefixes.clone();
         let start_time = Arc::clone(&self.start_time);
@@ -80,7 +82,7 @@ impl ConversionEngine {
                 .build()
                 .unwrap()
                 .install(|| {
-                    Self::process_tasks(tasks, profile, cover_path, clean, preserve);
+                    Self::process_tasks(tasks, profile, covers, clean, preserve);
                 });
         });
     }
@@ -88,7 +90,7 @@ impl ConversionEngine {
     fn process_tasks(
         tasks: Arc<Mutex<Vec<ConversionTask>>>,
         profile: ConversionProfile,
-        cover_path: Option<PathBuf>,
+        covers: Arc<HashMap<u64, PathBuf>>,
         clean_foreign_tags: bool,
         preserve_prefixes: Vec<String>,
     ) {
@@ -116,7 +118,7 @@ impl ConversionEngine {
                     audio_file,
                     output_path,
                     profile,
-                    cover_path.as_deref(),
+                    covers.get(&audio_file.id).map(PathBuf::as_path),
                     clean_foreign_tags,
                     &preserve_prefixes,
                 );
