@@ -10,6 +10,7 @@ mod imp;
 mod mb_dialog;
 mod rename;
 mod save;
+mod shortcuts;
 mod track_list;
 
 use files::is_image_file;
@@ -72,11 +73,13 @@ impl FlacsmithWindow {
         action("tags-from-filenames", Self::show_tags_from_filenames_dialog);
         action("close-album", Self::close_album);
         action("delete-originals", Self::show_delete_originals_dialog);
+        action("shortcuts", Self::show_shortcuts_dialog);
 
         if let Some(app) = self.application() {
             app.set_accels_for_action("win.open-folder", &["<Control>o"]);
             app.set_accels_for_action("win.open-files", &["<Control><Shift>o"]);
             app.set_accels_for_action("win.save", &["<Control>s"]);
+            app.set_accels_for_action("win.shortcuts", &["<Control>question"]);
         }
     }
 

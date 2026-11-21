@@ -537,6 +537,10 @@
         <attribute name="action">app.preferences</attribute>
       </item>
       <item>
+        <attribute name="label" translatable="yes">_Keyboard Shortcuts</attribute>
+        <attribute name="action">win.shortcuts</attribute>
+      </item>
+      <item>
         <attribute name="label" translatable="yes">_About Flacsmith</attribute>
         <attribute name="action">app.about</attribute>
       </item>

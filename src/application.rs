@@ -99,6 +99,23 @@ mod imp {
                 }
             ));
             app.add_action(&about_action);
+
+            // Quit: zatvara prozor(e) kroz close-request — nesačuvane izmene i dalje
+            // dobijaju pitanje (ne `app.quit()`, koji bi ga preskočio).
+            let quit_action = gio::SimpleAction::new("quit", None);
+            quit_action.connect_activate(glib::clone!(
+                #[weak]
+                app,
+                move |_, _| {
+                    for w in app.windows() {
+                        w.close();
+                    }
+                }
+            ));
+            app.add_action(&quit_action);
+
+            app.set_accels_for_action("app.preferences", &["<Control>comma"]);
+            app.set_accels_for_action("app.quit", &["<Control>q"]);
         }
     }
 
