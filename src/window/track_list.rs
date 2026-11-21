@@ -472,6 +472,31 @@ impl FlacsmithWindow {
         ));
         row.add_controller(menu_click);
 
+        // Klik na ▶: numera odmah postaje izabrana i fokusirana (da prečice Space/←/→/Esc
+        // rade bez dodatnog klika). Capture da radi pre aktivacije dugmeta.
+        let play_click = gtk::GestureClick::new();
+        play_click.set_button(gtk::gdk::BUTTON_PRIMARY);
+        play_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        play_click.connect_pressed(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            #[weak]
+            row,
+            #[weak]
+            play_btn,
+            move |g, _, x, y| {
+                let over_btn = row
+                    .compute_point(&play_btn, &gtk::graphene::Point::new(x as f32, y as f32))
+                    .is_some_and(|p| play_btn.contains(p.x() as f64, p.y() as f64));
+                if over_btn {
+                    window.imp().track_list.select_row(Some(&row));
+                    row.grab_focus();
+                }
+                g.set_state(gtk::EventSequenceState::None);
+            }
+        ));
+        row.add_controller(play_click);
+
         // Dvoklik / Enter na redu → izmena naslova.
         row.connect_activate(glib::clone!(
             #[weak(rename_to = window)]
