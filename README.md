@@ -27,28 +27,18 @@ Opus or MP3, fix the tags by hand, from the file names or from MusicBrainz, add 
 
 ## Screenshots
 
-**Locked until converted** — AIFF, WAV, APE, WavPack and Hi-Res FLAC are converted before tagging.
-
-![An AIFF album waiting for conversion](data/screenshots/locked.png)
-
-**Convert** — format and quality, the estimated size and the tracks to convert.
-
-![Convert dialog](data/screenshots/convert.png)
-
-**MusicBrainz** — the release that matches your album is marked with ✓.
-
-![MusicBrainz lookup](data/screenshots/musicbrainz.png)
-
-**Preferences**
-
-![Preferences](data/screenshots/preferences.png)
-
-**Dark style**
-
 <table>
   <tr>
-    <td><img src="data/screenshots/album-dark.png" alt="Album in the dark style"></td>
-    <td><img src="data/screenshots/musicbrainz-dark.png" alt="MusicBrainz lookup in the dark style"></td>
+    <td width="50%"><img src="data/screenshots/locked.png" alt="An AIFF album waiting for conversion"><br><sub><b>Locked until converted</b> — AIFF, WAV, APE, WavPack and Hi-Res FLAC are converted before tagging.</sub></td>
+    <td width="50%"><img src="data/screenshots/convert.png" alt="Convert dialog"><br><sub><b>Convert</b> — format and quality, the estimated size and the tracks to convert.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="data/screenshots/musicbrainz.png" alt="MusicBrainz lookup"><br><sub><b>MusicBrainz</b> — the release that matches your album is marked with ✓.</sub></td>
+    <td width="50%"><img src="data/screenshots/preferences.png" alt="Preferences"><br><sub><b>Preferences</b> — appearance, start folder, conversion, tagging and playback.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="data/screenshots/album-dark.png" alt="Album in the dark style"><br><sub><b>Dark style</b> — the album.</sub></td>
+    <td width="50%"><img src="data/screenshots/musicbrainz-dark.png" alt="MusicBrainz lookup in the dark style"><br><sub><b>Dark style</b> — MusicBrainz.</sub></td>
   </tr>
 </table>
 
