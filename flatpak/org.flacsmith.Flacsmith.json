@@ -1,0 +1,98 @@
+{
+    "app-id": "org.flacsmith.Flacsmith",
+    "runtime": "org.gnome.Platform",
+    "runtime-version": "51",
+    "sdk": "org.gnome.Sdk",
+    "sdk-extensions": [
+        "org.freedesktop.Sdk.Extension.rust-stable"
+    ],
+    "command": "flacsmith",
+    "finish-args": [
+        "--share=ipc",
+        "--socket=fallback-x11",
+        "--socket=wayland",
+        "--device=dri",
+        "--socket=pulseaudio",
+        "--share=network",
+        "--filesystem=host"
+    ],
+    "build-options": {
+        "append-path": "/usr/lib/sdk/rust-stable/bin",
+        "env": {
+            "CARGO_HOME": "/run/build/flacsmith/cargo",
+            "RUST_BACKTRACE": "1"
+        }
+    },
+    "cleanup": [
+        "/include",
+        "/lib/pkgconfig",
+        "/share/doc",
+        "/share/man",
+        "*.a",
+        "*.la"
+    ],
+    "modules": [
+        {
+            "name": "lame",
+            "config-opts": [
+                "--disable-frontend",
+                "--disable-static"
+            ],
+            "sources": [
+                {
+                    "type": "archive",
+                    "url": "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz",
+                    "sha256": "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e"
+                }
+            ]
+        },
+        {
+            "name": "ffmpeg",
+            "buildsystem": "simple",
+            "build-commands": [
+                "./configure --prefix=/app --enable-shared --disable-static --disable-doc --disable-ffplay --disable-ffnvcodec --enable-libmp3lame --enable-libopus",
+                "make -j${FLATPAK_BUILDER_N_JOBS}",
+                "make install"
+            ],
+            "cleanup": [
+                "/share/ffmpeg/examples"
+            ],
+            "sources": [
+                {
+                    "type": "archive",
+                    "url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+                    "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+                }
+            ]
+        },
+        {
+            "name": "flacsmith",
+            "buildsystem": "simple",
+            "build-commands": [
+                "mkdir -p ${CARGO_HOME} && printf '[source.crates-io]\\nreplace-with = \"vendored-sources\"\\n\\n[source.vendored-sources]\\ndirectory = \"cargo/vendor\"\\n' > ${CARGO_HOME}/config.toml",
+                "cargo --offline build --release",
+                "install -Dm755 target/release/flacsmith /app/bin/flacsmith",
+                "install -Dm644 org.flacsmith.Flacsmith.desktop /app/share/applications/org.flacsmith.Flacsmith.desktop",
+                "install -Dm644 org.flacsmith.Flacsmith.metainfo.xml /app/share/metainfo/org.flacsmith.Flacsmith.metainfo.xml",
+                "install -Dm644 Flacsmith.svg /app/share/icons/hicolor/scalable/apps/org.flacsmith.Flacsmith.svg"
+            ],
+            "sources": [
+                {
+                    "type": "dir",
+                    "path": "..",
+                    "skip": [
+                        "target",
+                        ".git",
+                        "CLAUDE.md",
+                        "data/screenshots",
+                        "flatpak/.flatpak-builder",
+                        "flatpak/builddir",
+                        "flatpak/repo",
+                        "flatpak/flacsmith.flatpak"
+                    ]
+                },
+                "cargo-sources.json"
+            ]
+        }
+    ]
+}
