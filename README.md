@@ -9,6 +9,8 @@
 Flacsmith tidies up an album in one place: convert Hi-Res FLAC and other formats to CD-quality FLAC,
 Opus or MP3, fix the tags by hand, from the file names or from MusicBrainz, add the cover and rename the files.
 
+![An album after conversion: cover, album details and the track list](data/screenshots/album.png)
+
 ## Features
 
 - **The album is the document** — open a folder and see the cover, the album details and the track list;
@@ -22,6 +24,33 @@ Opus or MP3, fix the tags by hand, from the file names or from MusicBrainz, add 
   (multi-disc releases are matched by disc and track number); cover art by drag and drop.
 - **Rename Files** with a preview.
 - **Files sidebar** with bookmarks, and track playback right in the list.
+
+## Screenshots
+
+**Locked until converted** — AIFF, WAV, APE, WavPack and Hi-Res FLAC are converted before tagging.
+
+![An AIFF album waiting for conversion](data/screenshots/locked.png)
+
+**Convert** — format and quality, the estimated size and the tracks to convert.
+
+![Convert dialog](data/screenshots/convert.png)
+
+**MusicBrainz** — the release that matches your album is marked with ✓.
+
+![MusicBrainz lookup](data/screenshots/musicbrainz.png)
+
+**Preferences**
+
+![Preferences](data/screenshots/preferences.png)
+
+**Dark style**
+
+<table>
+  <tr>
+    <td><img src="data/screenshots/album-dark.png" alt="Album in the dark style"></td>
+    <td><img src="data/screenshots/musicbrainz-dark.png" alt="MusicBrainz lookup in the dark style"></td>
+  </tr>
+</table>
 
 ## Install (Flatpak)
 
@@ -61,6 +90,12 @@ Install system-wide into `/usr/local`: `./install-native.sh` (remove: `./uninsta
 A personal project, **vibe-coded with [Claude](https://claude.ai)**.
 
 Developed and tested on Arch Linux. It works for the author's everyday use; expect rough edges elsewhere.
+
+## Credits
+
+The album in the screenshots is the *Tears of Steel* original soundtrack by Joram Letwory
+(© Joram Letwory — www.tearsofsteel.org, CC BY-ND 3.0). The cover is a frame from the film
+*Tears of Steel* (© Blender Foundation — mango.blender.org, CC BY 3.0).
 
 ## License
 

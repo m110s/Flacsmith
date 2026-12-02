@@ -19,6 +19,20 @@
       <li>Every change waits for Save or Revert; originals are kept until you delete them</li>
     </ul>
   </description>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/m110s/Flacsmith/master/data/screenshots/album.png</image>
+      <caption>An album with its cover, details and track list</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/Flacsmith/master/data/screenshots/convert.png</image>
+      <caption>Converting an album to CD-quality FLAC, Opus or MP3</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/Flacsmith/master/data/screenshots/musicbrainz.png</image>
+      <caption>MusicBrainz lookup</caption>
+    </screenshot>
+  </screenshots>
   <launchable type="desktop-id">org.flacsmith.Flacsmith.desktop</launchable>
   <url type="homepage">https://github.com/m110s/Flacsmith</url>
   <url type="bugtracker">https://github.com/m110s/Flacsmith/issues</url>
