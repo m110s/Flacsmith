@@ -1,27 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>org.flacsmith.Flacsmith</id>
-  <metadata_license>MIT</metadata_license>
-  <project_license>MIT OR Apache-2.0</project_license>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
   <name>Flacsmith</name>
-  <summary>Modern GTK4 audio converter for Hi-Res FLAC files</summary>
+  <summary>Convert and tag music albums</summary>
   <description>
     <p>
-      A GTK4/Libadwaita application for converting high-resolution FLAC audio files
-      to various formats including CD Quality FLAC, MP3, and Opus.
+      Flacsmith tidies up an album in one place: convert Hi-Res FLAC and other formats to
+      CD-quality FLAC, Opus or MP3, fix the tags by hand, from the file names or from
+      MusicBrainz, add the cover and rename the files.
     </p>
     <ul>
-      <li>Convert Hi-Res FLAC to CD Quality (16-bit/44.1kHz)</li>
-      <li>Export to high-quality MP3 (320 kbps)</li>
-      <li>Export to near-lossless Opus (512 kbps)</li>
-      <li>Parallel conversion for faster processing</li>
-      <li>Drag and drop support for files and folders</li>
-      <li>Modern GNOME interface with libadwaita</li>
-      <li>Preserves metadata during conversion</li>
-      <li>Real-time conversion progress tracking</li>
+      <li>Hi-Res FLAC to CD quality (16-bit / 44.1 kHz), Opus or MP3, in parallel</li>
+      <li>WAV, AIFF, APE and WavPack, and whole albums in one file with a CUE sheet</li>
+      <li>Edit Album, Tags from Filenames and MusicBrainz lookup with a preview</li>
+      <li>Multi-disc albums, cover art, file renaming</li>
+      <li>Every change waits for Save or Revert; originals are kept until you delete them</li>
     </ul>
   </description>
   <launchable type="desktop-id">org.flacsmith.Flacsmith.desktop</launchable>
+  <url type="homepage">https://github.com/m110s/Flacsmith</url>
+  <url type="bugtracker">https://github.com/m110s/Flacsmith/issues</url>
   <provides>
     <binary>flacsmith</binary>
   </provides>
@@ -30,27 +30,14 @@
     <category>Audio</category>
     <category>AudioVideoEditing</category>
   </categories>
-  <content_rating type="oars-1.1"/>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-info">mild</content_attribute>
+  </content_rating>
   <releases>
-    <release version="0.1.0" date="2026-01-26">
+    <release version="0.1.0" date="2026-12-02">
       <description>
-        <p>Initial release with full FLAC conversion capabilities.</p>
-        <ul>
-          <li>Support for CD Quality FLAC output</li>
-          <li>High quality MP3 export (320 kbps)</li>
-          <li>Near-lossless Opus export (512 kbps)</li>
-          <li>Parallel processing support</li>
-          <li>Modern GTK4/libadwaita UI</li>
-        </ul>
+        <p>First public release.</p>
       </description>
     </release>
   </releases>
-  <screenshots>
-    <screenshot type="default">
-      <caption>Main window with file list and conversion profiles</caption>
-    </screenshot>
-  </screenshots>
-  <url type="homepage">https://github.com/yourusername/flacsmith</url>
-  <url type="bugtracker">https://github.com/yourusername/flacsmith/issues</url>
-  <developer_name>Your Name</developer_name>
 </component>

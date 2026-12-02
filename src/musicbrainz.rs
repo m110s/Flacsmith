@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const USER_AGENT: &str = "Flacsmith/0.1.0 ( https://github.com/flacsmith/flacsmith )";
+const USER_AGENT: &str = concat!("Flacsmith/", env!("CARGO_PKG_VERSION"), " ( https://github.com/m110s/Flacsmith )");
 const BASE: &str = "https://musicbrainz.org/ws/2";
 
 /// Jedno izdanje iz rezultata pretrage (sažeti podaci za listu).
