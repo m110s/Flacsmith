@@ -71,9 +71,7 @@ sudo pacman -S --needed rust gtk4 libadwaita ffmpeg
 
 Run without installing: `cargo run --release` · tests: `cargo test`
 
-Install for the current user into `~/.local`: `./install-user.sh` (remove: `./uninstall-user.sh`)
-
-Install system-wide into `/usr/local`: `./install-native.sh` (remove: `./uninstall-native.sh`)
+Install system-wide into `/usr/local`: `./install.sh` (asks for sudo itself) · for the current user into `~/.local`: `./install.sh --user` · remove: the same command with `--uninstall`
 
 ## Status
 
