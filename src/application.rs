@@ -185,7 +185,7 @@ impl FlacsmithApplication {
             .version(crate::config::VERSION)
             .developer_name("Claude and Miloš")
             .copyright("© 2026 Claude and Miloš")
-            .license_type(gtk::License::MitX11)
+            .license_type(gtk::License::Gpl30)
             .build();
 
         about.present(Some(&window));
