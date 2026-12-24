@@ -319,7 +319,7 @@ impl FlacsmithWindow {
         ));
         let pattern_combo = adw::ComboRow::new();
         pattern_combo.set_title("Pattern");
-        pattern_combo.set_model(Some(&gtk::StringList::new(crate::filename_tags::FILENAME_PATTERNS)));
+        pattern_combo.set_model(Some(&gtk::StringList::new(flacsmith_core::rename::RENAME_PATTERNS)));
         pattern_group.add(&pattern_combo);
 
         // Vraćanje imena kakva su bila pri učitavanju albuma (uz naslov liste).
@@ -379,19 +379,7 @@ impl FlacsmithWindow {
         ));
         let pattern_combo = adw::ComboRow::new();
         pattern_combo.set_title("Pattern");
-        pattern_combo.set_model(Some(&gtk::StringList::new(&[
-            "Auto-detect",
-            "%n_%t",
-            "%n - %t",
-            "%n. %t",
-            "%n %t",
-            "%a - %t",
-            "%n - %a - %t",
-            "%n_%a_%t",
-            "%t",
-            "%d-%n - %t",
-            "%d.%n. %t",
-        ])));
+        pattern_combo.set_model(Some(&gtk::StringList::new(crate::filename_tags::FILENAME_PATTERNS)));
         group.add(&pattern_combo);
         let only_empty_switch = adw::SwitchRow::new();
         only_empty_switch.set_title("Only Fill Empty Tags");
