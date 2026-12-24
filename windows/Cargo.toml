@@ -1,0 +1,42 @@
+[package]
+name = "flacsmith-windows"
+version = "0.1.1"
+edition = "2021"
+description = "Flacsmith for Windows (GPUI Kit UI over flacsmith-core)"
+license = "GPL-3.0-or-later"
+
+# Its own workspace and Cargo.lock: the GPUI stack stays out of the Linux / Flatpak build
+[workspace]
+
+[[bin]]
+name = "flacsmith"
+path = "src/main.rs"
+
+[dependencies]
+flacsmith-core = { path = "../crates/flacsmith-core" }
+# Pinned exactly: GPUI APIs move between releases (same as the other ports)
+gpui-kit = "=1.0.0"
+rfd = "0.15"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+dirs = "5.0"
+notify = "6"
+futures = "0.3"
+# Playback: FFmpeg decodes to PCM, rodio (cpal: WASAPI on Windows) plays it
+rodio = { version = "0.20", default-features = false }
+
+[build-dependencies]
+# Icon and VERSIONINFO in the .exe (build.rs; does nothing on Linux)
+embed-resource = "3"
+
+[target.'cfg(windows)'.dependencies]
+winapi = { version = "0.3", features = ["winuser", "winreg", "shellapi", "fileapi", "handleapi", "winbase", "namedpipeapi", "errhandlingapi", "winerror", "minwindef", "winnt"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 1
