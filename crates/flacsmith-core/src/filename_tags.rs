@@ -5,16 +5,16 @@ use crate::models::AudioFile;
 
 /// Parsed tag data extracted from a filename stem.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct FilenameTagResult {
-    pub(crate) disc_number: Option<u32>,
-    pub(crate) track_number: Option<u32>,
-    pub(crate) artist: Option<String>,
-    pub(crate) title: Option<String>,
+pub struct FilenameTagResult {
+    pub disc_number: Option<u32>,
+    pub track_number: Option<u32>,
+    pub artist: Option<String>,
+    pub title: Option<String>,
 }
 
 /// Pokušava da parsira disc, track, artist i title iz stem-a fajla.
 /// Testira obrasce od najspecifičnijeg ka najopštijem.
-pub(crate) fn parse_filename_tags(stem: &str) -> FilenameTagResult {
+pub fn parse_filename_tags(stem: &str) -> FilenameTagResult {
     let s = stem.trim();
 
     // Pomoćna: pokušaj parse u32 od stringa koji može imati vodeće nule.
@@ -60,20 +60,20 @@ pub(crate) fn parse_filename_tags(stem: &str) -> FilenameTagResult {
 
 /// Šta Tags from Filenames radi za jednu numeru.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct NamePlan {
-    pub(crate) id: u64,
-    pub(crate) filename: String,
+pub struct NamePlan {
+    pub id: u64,
+    pub filename: String,
     /// Polja koja se postavljaju (samo ona koja se stvarno menjaju).
-    pub(crate) set: FilenameTagResult,
+    pub set: FilenameTagResult,
     /// Opis izmena za pregled ("title: Staro → Novo").
-    pub(crate) changes: Vec<String>,
+    pub changes: Vec<String>,
     /// Izmene koje "Only Fill Empty Tags" zadržava (polje već ima vrednost).
-    pub(crate) blocked: Vec<String>,
+    pub blocked: Vec<String>,
 }
 
 /// Plan popunjavanja tagova iz imena fajlova — isti za pregled i za Apply.
 /// Vrednost jednaka postojećoj nije izmena; sa `only_empty` popunjena polja ostaju.
-pub(crate) fn plan_from_filenames(files: &[AudioFile], pattern: &str, only_empty: bool) -> Vec<NamePlan> {
+pub fn plan_from_filenames(files: &[AudioFile], pattern: &str, only_empty: bool) -> Vec<NamePlan> {
     fn text(o: &Option<String>) -> Option<String> {
         o.as_ref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
     }
@@ -122,7 +122,7 @@ pub(crate) fn plan_from_filenames(files: &[AudioFile], pattern: &str, only_empty
 
 /// Parsiraj stem prema izabranom obrascu. "Auto-detect" koristi heuristiku;
 /// inače se primenjuje konkretan pattern (npr. "%n_%t").
-pub(crate) fn parse_filename_for(pattern_label: &str, stem: &str) -> FilenameTagResult {
+pub fn parse_filename_for(pattern_label: &str, stem: &str) -> FilenameTagResult {
     if pattern_label == "Auto-detect" {
         parse_filename_tags(stem)
     } else {
@@ -131,7 +131,7 @@ pub(crate) fn parse_filename_for(pattern_label: &str, stem: &str) -> FilenameTag
 }
 
 /// Token u obrascu imena fajla.
-pub(crate) enum PatTok {
+pub enum PatTok {
     /// `%n` (track) ili `%d` (disc) — cifre.
     Num(char),
     /// `%t` (title) ili `%a` (artist) — tekst.
@@ -141,7 +141,7 @@ pub(crate) enum PatTok {
 }
 
 /// Razloži pattern string na niz tokena (placeholderi + literali).
-pub(crate) fn tokenize_pattern(pattern: &str) -> Vec<PatTok> {
+pub fn tokenize_pattern(pattern: &str) -> Vec<PatTok> {
     let mut toks = Vec::new();
     let mut lit = String::new();
     let mut chars = pattern.chars().peekable();
@@ -176,7 +176,7 @@ pub(crate) fn tokenize_pattern(pattern: &str) -> Vec<PatTok> {
 
 /// Pokušaj da parsiraš stem prema eksplicitnom obrascu. Vraća None ako ne odgovara.
 /// `%n`/`%d` = cifre; `%a`/`%t` = tekst do sledećeg literalnog razdvajača (ili do kraja).
-pub(crate) fn parse_with_pattern(pattern: &str, stem: &str) -> Option<FilenameTagResult> {
+pub fn parse_with_pattern(pattern: &str, stem: &str) -> Option<FilenameTagResult> {
     let toks = tokenize_pattern(pattern);
     let mut res = FilenameTagResult::default();
     let mut rest = stem.trim();
@@ -223,7 +223,7 @@ pub(crate) fn parse_with_pattern(pattern: &str, stem: &str) -> Option<FilenameTa
 }
 
 /// `1.01. remainder` → Some((1, 1, "remainder"))
-pub(crate) fn try_disc_track_dot(s: &str) -> Option<Option<(u32, u32, &str)>> {
+pub fn try_disc_track_dot(s: &str) -> Option<Option<(u32, u32, &str)>> {
     // Format: D.NN. remainder  (D = 1-2 cifre, NN = 1-3 cifre, tačka, razmak)
     let mut iter = s.splitn(2, '.');
     let disc_str = iter.next()?.trim();
@@ -239,7 +239,7 @@ pub(crate) fn try_disc_track_dot(s: &str) -> Option<Option<(u32, u32, &str)>> {
 }
 
 /// `1-01 - remainder` → Some((1, 1, "remainder"))
-pub(crate) fn try_disc_track_dash(s: &str) -> Option<(u32, u32, &str)> {
+pub fn try_disc_track_dash(s: &str) -> Option<(u32, u32, &str)> {
     // Format: D-NN - remainder
     let (left, remainder) = s.split_once(" - ")?;
     let (disc_str, track_str) = left.split_once('-')?;
@@ -250,7 +250,7 @@ pub(crate) fn try_disc_track_dash(s: &str) -> Option<(u32, u32, &str)> {
 
 /// `01 - remainder`, `01. remainder`, `01_remainder` ili `01 remainder`
 /// → Some(("01", "remainder"))
-pub(crate) fn try_track_prefix(s: &str) -> Option<(&str, &str)> {
+pub fn try_track_prefix(s: &str) -> Option<(&str, &str)> {
     // Format: NN - rest  ili  NN. rest
     if let Some((left, right)) = s.split_once(" - ") {
         let left = left.trim();
@@ -279,7 +279,7 @@ pub(crate) fn try_track_prefix(s: &str) -> Option<(&str, &str)> {
 }
 
 /// `"Artist - Title"` → Some(("Artist", "Title")), None ako nema " - ".
-pub(crate) fn split_artist_title(s: &str) -> Option<(String, String)> {
+pub fn split_artist_title(s: &str) -> Option<(String, String)> {
     let (artist, title) = s.split_once(" - ")?;
     Some((artist.trim().to_string(), title.trim().to_string()))
 }

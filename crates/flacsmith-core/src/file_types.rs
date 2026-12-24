@@ -1,4 +1,4 @@
-// sidebar/file_types.rs
+// file_types.rs
 //! Prepoznavanje tipa fajla po ekstenziji za Files tab (šta se prikazuje,
 //! koja ikonica, šta radi klik). Audio ekstenzije dolaze iz `audio_file`
 //! (isti spisak koji koriste učitavanje i konverzija).

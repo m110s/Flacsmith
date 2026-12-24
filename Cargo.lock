@@ -207,10 +207,27 @@ version = "0.1.1"
 dependencies = [
  "dirs",
  "encoding_rs",
+ "flacsmith-core",
  "glib",
  "glib-build-tools",
  "gtk4",
  "libadwaita",
+ "lofty",
+ "metaflac",
+ "num_cpus",
+ "once_cell",
+ "rayon",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
+name = "flacsmith-core"
+version = "0.1.1"
+dependencies = [
+ "dirs",
+ "encoding_rs",
  "lofty",
  "metaflac",
  "num_cpus",

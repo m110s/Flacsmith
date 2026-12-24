@@ -82,6 +82,7 @@
                     "path": "..",
                     "skip": [
                         "target",
+                        "windows",
                         ".git",
                         "CLAUDE.md",
                         "data/screenshots",

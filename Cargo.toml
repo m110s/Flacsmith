@@ -1,3 +1,8 @@
+[workspace]
+members = [".", "crates/flacsmith-core"]
+# windows/ = GPUI version with its own workspace (GPUI stays out of the Linux / Flatpak build)
+exclude = ["windows"]
+
 [package]
 name = "flacsmith"
 version = "0.1.1"
@@ -10,6 +15,7 @@ keywords = ["flac", "audio", "converter", "gtk4", "libadwaita"]
 categories = ["multimedia::audio"]
 
 [dependencies]
+flacsmith-core = { path = "crates/flacsmith-core" }
 gtk = { version = "0.11", package = "gtk4", features = ["v4_22"] }
 libadwaita = { version = "0.9", package = "libadwaita", features = ["v1_9"] }
 glib = "0.22"

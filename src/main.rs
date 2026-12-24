@@ -1,17 +1,13 @@
 mod album_session;
 mod application;
 mod config;
-mod filename_tags;
-mod conversion;
-mod mb_apply;
-mod models;
-mod musicbrainz;
 mod preferences;
-mod settings;
 mod sidebar;
-mod tag_writer;
-mod utils;
 mod window;
+
+// Logika bez UI-ja je u flacsmith-core (deli je i Windows verzija); putanje
+// `crate::models::…` itd. ostaju iste.
+pub use flacsmith_core::{conversion, filename_tags, mb_apply, models, musicbrainz, settings, tag_writer};
 
 use gtk::gio;
 use gtk::prelude::*;

@@ -61,7 +61,7 @@ pub fn album_titles(files: &[AudioFile]) -> Vec<String> {
         if by_mark {
             a.0.cmp(&b.0)
         } else {
-            crate::sidebar::file_types::natural_cmp(&a.1, &b.1)
+            crate::file_types::natural_cmp(&a.1, &b.1)
         }
     });
     keyed.into_iter().map(|(_, t)| t).collect()

@@ -107,7 +107,7 @@ pub fn assign_cue_discs(files: &mut [AudioFile]) -> CueDiscs {
         None => {
             let mut order = cues;
             order.sort_by(|a, b| {
-                crate::sidebar::file_types::natural_cmp(
+                crate::file_types::natural_cmp(
                     &a.file_name().unwrap_or_default().to_string_lossy(),
                     &b.file_name().unwrap_or_default().to_string_lossy(),
                 )
@@ -261,7 +261,7 @@ fn distinct(v: &[Option<u32>]) -> bool {
 
 /// Deo svakog naziva po kome se razlikuju: bez zajedničkog početka i kraja, proširen na
 /// cele reči ("…, priča prva" / "… priča druga" → ", priča prva" / " priča druga").
-pub(crate) fn differing_parts(names: &[String]) -> Vec<String> {
+pub fn differing_parts(names: &[String]) -> Vec<String> {
     differing_parts_in_context(names).into_iter().map(|(_, p)| p).collect()
 }
 
@@ -293,7 +293,7 @@ fn differing_parts_in_context(names: &[String]) -> Vec<(String, String)> {
 }
 
 /// Broj diska iz oznake: "2", "cd2", "disc 2", "II", "prva"/"druga", "first"/"second"…
-pub(crate) fn disc_marker(text: &str) -> Option<u32> {
+pub fn disc_marker(text: &str) -> Option<u32> {
     let folded: String = text
         .to_lowercase()
         .chars()

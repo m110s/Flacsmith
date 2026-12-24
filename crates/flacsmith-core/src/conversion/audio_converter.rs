@@ -6,7 +6,7 @@ pub struct AudioConverter;
 
 impl AudioConverter {
     pub fn is_available() -> bool {
-        Command::new("ffmpeg").arg("-version").output().is_ok()
+        crate::tools::is_available("ffmpeg")
     }
 
     pub fn convert(
@@ -41,7 +41,7 @@ impl AudioConverter {
             None
         };
 
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = crate::tools::command("ffmpeg");
 
         // CUE numera: tačan isečak izvornog fajla. I `-ss` i `-t` su INPUT opcije
         // na input 0 (oba PRE `-i input`) — `-ss` = brz seek, `-t` = trajanje čitanja.

@@ -5,7 +5,7 @@
 pub mod bookmarks;
 pub mod file_browser;
 pub mod file_entry;
-pub mod file_types;
+pub use flacsmith_core::file_types;
 pub mod files_tab;
 
 pub use files_tab::{create_files_tab, FilesTab};
