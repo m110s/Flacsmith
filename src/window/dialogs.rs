@@ -319,16 +319,7 @@ impl FlacsmithWindow {
         ));
         let pattern_combo = adw::ComboRow::new();
         pattern_combo.set_title("Pattern");
-        pattern_combo.set_model(Some(&gtk::StringList::new(&[
-            "%n - %t",
-            "%n. %t",
-            "%n - %a - %t",
-            "%n. %a - %t",
-            "%t",
-            "%d-%n - %t",
-            "%d.%n. %t",
-            "%d.%n. %a - %t",
-        ])));
+        pattern_combo.set_model(Some(&gtk::StringList::new(crate::filename_tags::FILENAME_PATTERNS)));
         pattern_group.add(&pattern_combo);
 
         // Vraćanje imena kakva su bila pri učitavanju albuma (uz naslov liste).

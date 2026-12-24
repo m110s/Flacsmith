@@ -295,6 +295,64 @@ impl Album {
         ))
     }
 
+    /// Albumi liste za izbor u alatima i prekidaču: (naziv, id-evi numera) redom kao
+    /// u listi + indeks aktivnog. Različiti izvođači albuma → "Izvođač — Album".
+    pub fn album_choices(&self) -> (Vec<(String, Vec<u64>)>, usize) {
+        let groups = self.groups();
+        let first_of = |ids: &[u64]| self.files.iter().find(|f| Some(&f.id) == ids.first()).cloned();
+        let nonempty = |o: &Option<String>| o.clone().filter(|s| !s.trim().is_empty());
+        let artist_of = |f: &AudioFile| nonempty(&f.album_artist).or_else(|| nonempty(&f.artist));
+        let artists: HashSet<String> = groups
+            .iter()
+            .filter_map(|g| first_of(&g.ids).and_then(|f| artist_of(&f)))
+            .map(|a| crate::models::audio_file::fold_artist_name(&a))
+            .collect();
+        let with_artist = artists.len() > 1;
+        let choices = groups
+            .iter()
+            .map(|g| {
+                let first = first_of(&g.ids);
+                let album = first.as_ref().and_then(|f| nonempty(&f.album)).unwrap_or_else(|| "Unknown Album".into());
+                let label = match first.as_ref().and_then(artist_of) {
+                    Some(a) if with_artist => format!("{a} — {album}"),
+                    _ => album,
+                };
+                (label, g.ids.clone())
+            })
+            .collect();
+        let active = groups.iter().position(|g| g.id == self.active_group()).unwrap_or(0);
+        (choices, active)
+    }
+
+    /// Podaci aktivnog albuma za karticu: "izvođač · godina · žanr" i "N tracks ·
+    /// trajanje · format · veličina".
+    pub fn header_lines(&self) -> Option<(String, String)> {
+        let (_, artist) = self.title_and_artist()?;
+        let files = self.active_files();
+        let first = files.first()?;
+        let mut l2 = vec![artist];
+        l2.extend(first.year.clone().filter(|s| !s.trim().is_empty()));
+        l2.extend(first.genre.clone().filter(|s| !s.trim().is_empty()));
+        let n = files.len();
+        let total_ms: u64 = files.iter().map(|f| f.duration_ms()).sum();
+        // CUE numere dele fajl — veličina po fizičkom fajlu.
+        let mut seen = HashSet::new();
+        let size: u64 = files
+            .iter()
+            .filter(|f| seen.insert(f.path.clone()))
+            .map(|f| std::fs::metadata(&f.path).map(|m| m.len()).unwrap_or(f.file_size))
+            .sum();
+        let mut l3 = vec![format!("{} track{}", n, if n == 1 { "" } else { "s" })];
+        if total_ms > 0 {
+            l3.push(crate::library::format_total_duration(total_ms));
+        }
+        let fmt = |f: &AudioFile| format!("{} {}", f.codec, f.quality_string());
+        let first_fmt = fmt(first);
+        l3.push(if files.iter().all(|f| fmt(f) == first_fmt) { first_fmt } else { "Mixed formats".to_string() });
+        l3.push(crate::library::format_file_size(size));
+        Some((l2.join(" · "), l3.join(" · ")))
+    }
+
     // ── Izmene ───────────────────────────────────────────────────────────────
 
     /// Dodaje numere u album (bez duplikata: putanja + CUE početak). Vraća broj

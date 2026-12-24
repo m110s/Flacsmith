@@ -12,6 +12,25 @@ pub struct FilenameTagResult {
     pub title: Option<String>,
 }
 
+/// Obrasci imena fajlova za "Tags from Filenames" (prvi = auto-detect).
+pub const FILENAME_PATTERNS: &[&str] = &[
+    "Auto-detect",
+    "%n_%t",
+    "%n - %t",
+    "%n. %t",
+    "%n %t",
+    "%a - %t",
+    "%n - %a - %t",
+    "%n_%a_%t",
+    "%t",
+    "%d-%n - %t",
+    "%d.%n. %t",
+];
+
+/// Objašnjenje obrazaca.
+pub const FILENAME_PATTERN_HELP: &str =
+    "%n = track number  •  %t = title  •  %a = artist  •  %d = disc. Auto-detect tries common formats.";
+
 /// Pokušava da parsira disc, track, artist i title iz stem-a fajla.
 /// Testira obrasce od najspecifičnijeg ka najopštijem.
 pub fn parse_filename_tags(stem: &str) -> FilenameTagResult {

@@ -7,7 +7,7 @@ mod window;
 
 // Logika bez UI-ja je u flacsmith-core (deli je i Windows verzija); putanje
 // `crate::models::…` itd. ostaju iste.
-pub use flacsmith_core::{conversion, filename_tags, mb_apply, models, musicbrainz, settings, tag_writer};
+pub use flacsmith_core::{conversion, filename_tags, mb_apply, mb_parts, models, musicbrainz, settings, tag_writer};
 
 use gtk::gio;
 use gtk::prelude::*;
