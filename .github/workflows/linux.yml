@@ -1,0 +1,64 @@
+name: Linux build
+
+# Linux version (GTK4 / libadwaita): compile check + tests + Flatpak bundle
+# (same manifest as flatpak/build.sh). The result is in Actions › run › Artifacts.
+# The release (together with Windows) is made by release.yml on a v* tag — it calls this workflow.
+on:
+  workflow_call:
+  push:
+    branches: [master, windows-gui]
+    paths:
+      - "src/**"
+      - "crates/**"
+      - "data/**"
+      - "flatpak/**"
+      - "build.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "org.flacsmith.Flacsmith.*"
+      - "Flacsmith.svg"
+      - ".github/workflows/linux.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    # Fedora has GTK 4.22+ and libadwaita 1.9+ (the Ubuntu runner is older)
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: GTK4 / libadwaita / Rust
+        run: dnf install -y --setopt=install_weak_deps=False gcc cargo rust pkgconf-pkg-config gtk4-devel libadwaita-devel
+
+      - name: Versions
+        run: |
+          rustc --version
+          pkg-config --modversion gtk4 libadwaita-1
+
+      - name: cargo check (GTK app + flacsmith-core)
+        run: cargo check --locked --workspace --all-targets
+
+      - name: cargo test (flacsmith-core)
+        run: cargo test --locked -p flacsmith-core
+
+  flatpak:
+    needs: check
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
+        with:
+          bundle: flacsmith.flatpak
+          manifest-path: flatpak/org.flacsmith.Flacsmith.json
+          cache-key: flatpak-builder-${{ hashFiles('flatpak/org.flacsmith.Flacsmith.json') }}

@@ -4,7 +4,7 @@
 
 <h1 align="center">Flacsmith</h1>
 
-<p align="center">Convert and tag music albums on the GNOME desktop — Rust, GTK4 and libadwaita.</p>
+<p align="center">Convert and tag music albums on the GNOME desktop and Windows — Rust, GTK4 and libadwaita (GPUI Kit on Windows).</p>
 
 Flacsmith tidies up an album in one place: convert Hi-Res FLAC and other formats to CD-quality FLAC,
 Opus or MP3, fix the tags by hand, from the file names or from MusicBrainz, add the cover and rename the files.
@@ -58,6 +58,20 @@ It includes ffmpeg (with LAME and Opus); the GNOME 51 runtime comes from [Flathu
 A newer version is installed the same way, over the old one. Remove: `flatpak uninstall --user org.flacsmith.Flacsmith`
 
 Settings are kept in `~/.var/app/org.flacsmith.Flacsmith/`.
+
+## Install (Windows)
+
+From the [latest release](https://github.com/m110s/Flacsmith/releases/latest) (Windows 10 / 11, 64-bit):
+
+- `Flacsmith-<version>-setup.exe` — installer; installs for the current user without
+  administrator rights (or for all users) and can add Flacsmith to "Open with" for audio
+  files and to the context menu of folders.
+- `Flacsmith-<version>-portable.zip` — the same files as a folder; unpack it and run
+  `flacsmith.exe`.
+
+Both include FFmpeg (with LAME and Opus); nothing else needs to be installed. The Windows
+version has the same features with a native Windows look (built with GPUI Kit), see
+[windows/README.md](windows/README.md). Not there yet: search in the file browser.
 
 ## Building from source
 

@@ -1,0 +1,115 @@
+name: Release
+
+# One release for both versions: a v* tag (e.g. v0.2.0) builds Linux (Flatpak) and
+# Windows (setup .exe + portable .zip) and publishes them together.
+# The tag's version must be the same in Cargo.toml, windows/Cargo.toml,
+# crates/flacsmith-core/Cargo.toml and the metainfo <release>.
+# Notes: the items of the metainfo <release> (shared changes) + optionally
+# .github/release-notes/<tag>.md (e.g. something only for Windows).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tag = Linux = Windows = core = metainfo
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          v="${TAG#v}"
+          linux=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          windows=$(sed -n 's/^version = "\(.*\)"/\1/p' windows/Cargo.toml | head -1)
+          core=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/flacsmith-core/Cargo.toml | head -1)
+          echo "tag $v, Linux $linux, Windows $windows, core $core"
+          test "$linux" = "$v" || { echo "::error::Cargo.toml has $linux, tag is $v"; exit 1; }
+          test "$windows" = "$v" || { echo "::error::windows/Cargo.toml has $windows, tag is $v"; exit 1; }
+          test "$core" = "$v" || { echo "::error::crates/flacsmith-core/Cargo.toml has $core, tag is $v"; exit 1; }
+          grep -q "<release version=\"$v\"" org.flacsmith.Flacsmith.metainfo.xml \
+            || { echo "::error::metainfo has no <release version=\"$v\">"; exit 1; }
+
+  linux:
+    needs: versions
+    uses: ./.github/workflows/linux.yml
+
+  windows:
+    needs: versions
+    uses: ./.github/workflows/windows.yml
+
+  release:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          path: dl
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          v="${TAG#v}"
+          mkdir dist
+          # Linux: artifact of the flatpak-builder action (flacsmith-x86_64.flatpak)
+          find dl -type f -name '*.flatpak' -exec mv {} dist/flacsmith.flatpak \;
+          # Windows: setup .exe and portable folder (artifact Flacsmith-<version>-…)
+          cp dl/Flacsmith-$v-setup/*.exe "dist/Flacsmith-$v-setup.exe"
+          mv "dl/Flacsmith-$v-portable" "Flacsmith-$v-portable"
+          zip -r -9 -q "dist/Flacsmith-$v-portable.zip" "Flacsmith-$v-portable"
+          ls -l dist
+          test -s dist/flacsmith.flatpak
+
+      - name: Release notes
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          tag = os.environ["TAG"]
+          v = tag.removeprefix("v")
+          root = ET.parse("org.flacsmith.Flacsmith.metainfo.xml").getroot()
+          release = next(r for r in root.iter("release") if r.get("version") == v)
+          items = ["- " + " ".join("".join(li.itertext()).split()) for li in release.iter("li")]
+          extra = pathlib.Path(f".github/release-notes/{tag}.md")
+          notes = [
+              "## Install / update",
+              "",
+              "**Linux:** download `flacsmith.flatpak`, then run",
+              "",
+              "```",
+              "flatpak install --user flacsmith.flatpak",
+              "```",
+              "",
+              "The GNOME 51 runtime comes from Flathub (see the [v0.1.0 notes](https://github.com/m110s/Flacsmith/releases/tag/v0.1.0) if Flathub is not set up).",
+              "",
+              f"**Windows:** `Flacsmith-{v}-setup.exe` installs the app (Start menu, uninstall in Settings › Apps); "
+              f"`Flacsmith-{v}-portable.zip` runs from any folder (unzip, start `flacsmith.exe`).",
+              "",
+              "Both include FFmpeg 9.1 with LAME (MP3) and Opus.",
+              "",
+              "## Changes",
+              "",
+              *items,
+          ]
+          if extra.exists():
+              notes += ["", extra.read_text(encoding="utf-8").strip()]
+          pathlib.Path("notes.md").write_text("\n".join(notes) + "\n", encoding="utf-8")
+          PY
+          cat notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Flacsmith ${{ github.ref_name }}
+          body_path: notes.md
+          prerelease: false
+          make_latest: true
+          files: dist/*

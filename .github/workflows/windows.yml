@@ -1,0 +1,135 @@
+name: Windows build
+
+# Windows version (windows/, GPUI): .exe + installer with FFmpeg.
+# The result is in Actions › run › Artifacts (setup .exe and portable folder).
+# The release (together with Linux) is made by release.yml on a v* tag — it calls this workflow.
+on:
+  workflow_call:
+  push:
+    branches: [master, windows-gui]
+    paths:
+      - "windows/**"
+      - "crates/**"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Same version as in the Flatpak; checksum from the publisher's site
+  FFMPEG_VERSION: "9.1"
+  FFMPEG_SHA256: b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
+  CARGO_TERM_COLOR: always
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    outputs:
+      build_tag: ${{ steps.iscc.outputs.build_tag }}
+      version: ${{ steps.iscc.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows -> target
+          cache-on-failure: true
+
+      - name: Build flacsmith.exe
+        working-directory: windows
+        run: cargo build --release --locked
+
+      - name: Download FFmpeg
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $dl = "$env:RUNNER_TEMP\dl"
+          New-Item -ItemType Directory -Force $dl | Out-Null
+          $url = "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-$env:FFMPEG_VERSION-essentials_build.zip"
+          Invoke-WebRequest -Uri $url -OutFile "$dl\ffmpeg.zip"
+          $got = (Get-FileHash "$dl\ffmpeg.zip" -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $env:FFMPEG_SHA256) { throw "Checksum mismatch for ${url}: $got" }
+          7z x -y "-o$dl\ffmpeg" "$dl\ffmpeg.zip" | Out-Null
+
+      - name: Stage files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dl = "$env:RUNNER_TEMP\dl"
+          $stage = "$env:RUNNER_TEMP\stage"
+          New-Item -ItemType Directory -Force "$stage\bin", "$stage\licenses\FFmpeg" | Out-Null
+          Copy-Item windows\target\release\flacsmith.exe $stage
+          Copy-Item LICENSE "$stage\licenses\Flacsmith-LICENSE.txt"
+
+          $ff = Get-ChildItem "$dl\ffmpeg" -Directory | Select-Object -First 1
+          Copy-Item "$($ff.FullName)\bin\ffmpeg.exe" "$stage\bin"
+          Copy-Item "$($ff.FullName)\LICENSE" "$stage\licenses\FFmpeg\LICENSE.txt"
+          Copy-Item "$($ff.FullName)\README.txt" "$stage\licenses\FFmpeg\README.txt"
+
+          @"
+          Flacsmith bundles this tool in the bin folder, unchanged:
+
+          FFmpeg $env:FFMPEG_VERSION (ffmpeg.exe, with LAME and Opus), GPL v3 build by gyan.dev
+            https://www.gyan.dev/ffmpeg/builds/  -  source: https://ffmpeg.org/download.html
+
+          Its license is in the FFmpeg folder.
+          "@ | Set-Content -Encoding utf8 "$stage\licenses\README.txt"
+
+          Get-ChildItem -Recurse $stage | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Check bundled FFmpeg (FLAC, MP3, Opus encoders)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ffmpeg = "$env:RUNNER_TEMP\stage\bin\ffmpeg.exe"
+          & $ffmpeg -version | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0) { throw "ffmpeg.exe does not run (exit $LASTEXITCODE)" }
+          $encoders = & $ffmpeg -hide_banner -encoders
+          foreach ($e in 'flac', 'libmp3lame', 'libopus') {
+            if (-not ($encoders | Select-String -SimpleMatch " $e ")) { throw "ffmpeg.exe has no $e encoder" }
+          }
+
+      - name: Build installer (Inno Setup)
+        id: iscc
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress | Out-Null
+          }
+          $version = (Select-String -Path windows\Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          # Release (tag v*): only the version; otherwise version-commit
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/v*') { $version } else { "$version-$($env:GITHUB_SHA.Substring(0, 7))" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+          "BUILD_TAG=$tag" >> $env:GITHUB_ENV
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "build_tag=$tag" >> $env:GITHUB_OUTPUT
+          & $iscc "/DAppVersion=$version" "/DBuildTag=$tag" "/DStageDir=$env:RUNNER_TEMP\stage" "/DOutputDir=$env:RUNNER_TEMP\dist" windows\installer\flacsmith.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem "$env:RUNNER_TEMP\dist"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Flacsmith-${{ env.BUILD_TAG }}-setup
+          path: ${{ runner.temp }}/dist/*.exe
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Flacsmith-${{ env.BUILD_TAG }}-portable
+          path: ${{ runner.temp }}/stage
+
+  core-tests:
+    # flacsmith-core is shared with the Linux version — do its tests pass on Windows too
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: flacsmith-core tests
+        run: cargo test -p flacsmith-core --locked
