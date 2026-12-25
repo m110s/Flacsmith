@@ -5,7 +5,7 @@
 
 use crate::dialogs::choice_row;
 use crate::fluent::{Fluent, fluent, glyph, icon, s};
-use crate::widgets::{group, row, row_title, toggle_group, view_switcher};
+use crate::widgets::{dialog_tabs, group, row, row_title, toggle_group};
 use crate::AppView;
 use flacsmith_core::settings::{AppSettings, ColorScheme, PRESERVABLE_TAGS};
 use gpui_kit::component::{
@@ -286,7 +286,7 @@ impl Render for PreferencesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
         // As tall as the window allows (the General page is taller than the window)
-        let height = (f32::from(window.viewport_size().height) - 150.).max(320.);
+        let height = (f32::from(window.viewport_size().height) - 106.).max(364.);
         let page = match self.page {
             0 => self.general_page(&f, cx),
             _ => self.tags_page(&f, cx),
@@ -297,8 +297,8 @@ impl Render for PreferencesView {
                 .size_full()
                 .flex()
                 .flex_col()
-                // The strip goes from edge to edge: -16 px = the dialog's own padding
-                .child(div().mx(px(-16.)).pb(s(16.)).child(view_switcher("prefs-pages", &f, &PAGES, self.page, move |ix, _, cx| {
+                // Title + tabs go from edge to edge: -16 px = the dialog's own padding
+                .child(div().mx(px(-16.)).pb(s(16.)).child(dialog_tabs("prefs-pages", &f, "Preferences", &PAGES, self.page, move |ix, _, cx| {
                     this.update(cx, |this, cx| {
                         if this.page != ix {
                             this.page = ix;
@@ -334,7 +334,8 @@ pub fn open(app: WeakEntity<AppView>, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
             .bg(fluent(cx).chrome_solid)
-            .title("Preferences")
+            // The title is drawn by `dialog_tabs`, on the same surface as the tabs
+            .pt(px(0.))
             .w(px(650.))
             .on_ok(|_, _, _| false)
             .content({

@@ -221,31 +221,33 @@ fn selection_pill(f: &Fluent, key: String) -> impl IntoElement {
         )
 }
 
-/// Dialog tabs (Preferences) as folders: a darker strip over the full width, the
-/// selected tab has the dialog's own color, a border on top and the sides and no line
-/// below, so it opens into the page; accent pill under its label. The others stay in
-/// the strip. For dialogs on `chrome_solid`.
-pub fn view_switcher(
+/// Top of a dialog with pages (Preferences): the title and the tabs as folders on one
+/// surface that slowly darkens from the dialog's own color at the top to the line under
+/// the tabs, so the strip has no upper edge. The selected tab has the dialog's color, a
+/// border on top and the sides and no line below, so it opens into the page; accent pill
+/// under its label. For dialogs on `chrome_solid` with `.pt(px(0.))` and no `.title()`,
+/// edge to edge (the dialog adds only its ✕).
+pub fn dialog_tabs(
     id: impl Into<SharedString>,
     f: &Fluent,
+    title: &str,
     items: &[(char, &str)],
     selected: usize,
     on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> Div {
     let id: SharedString = id.into();
     let on_select = Rc::new(on_select);
-    let strip = black().opacity(if f.dark { 0.25 } else { 0.055 });
+    let strip = f.chrome_solid.blend(black().opacity(if f.dark { 0.25 } else { 0.055 }));
     // Dark theme: `stroke` is darker than the background and can't be seen
     let line = if f.dark { white().opacity(0.12) } else { black().opacity(0.12) };
     let hover = f.subtle_hover;
-    div()
+    let tabs = div()
         .relative()
         .w_full()
         .h(s(46.))
         .pt(s(6.))
         .px(s(12.))
         .flex()
-        .bg(strip)
         // The line under the strip; the selected tab is drawn over it
         .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(line))
         .children(items.iter().enumerate().map(|(ix, (ch, label))| {
@@ -280,7 +282,24 @@ pub fn view_switcher(
                 .child(label.to_string())
                 .when(is_sel, |d| d.child(selection_pill(f, format!("{id}-pill-{ix}"))))
                 .on_click(move |_, window, cx| on_select(ix, window, cx))
-        }))
+        }));
+    div()
+        .w_full()
+        .flex_none()
+        // The dialog's inner corners (radius 8, border 1)
+        .rounded_t(px(7.))
+        .bg(linear_gradient(180., linear_color_stop(f.chrome_solid, 0.1), linear_color_stop(strip, 1.)))
+        .child(
+            div()
+                .px(px(16.))
+                .pt(px(16.))
+                .pb(px(8.))
+                .text_base()
+                .line_height(relative(1.25))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.to_string()),
+        )
+        .child(tabs)
 }
 
 /// Folder-style tabs — like the tabs in Windows 11 Notepad / Terminal / Edge: inactive
