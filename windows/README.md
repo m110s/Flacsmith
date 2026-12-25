@@ -34,7 +34,7 @@ cargo build --release     # target\release\flacsmith.exe, no console
 
 The installer: put `flacsmith.exe`, `bin\` and `licenses\` in one folder and run
 [Inno Setup 6](https://jrsoftware.org/isinfo.php)
-(`iscc /DAppVersion=0.1.2 /DStageDir=<folder> windows\installer\flacsmith.iss`),
+(`iscc /DAppVersion=0.1.3 /DStageDir=<folder> windows\installer\flacsmith.iss`),
 or see `.github/workflows/windows.yml`. The exe is linked with the static C runtime
 (`.cargo/config.toml`) and carries the icon and version info (`build.rs`).
 

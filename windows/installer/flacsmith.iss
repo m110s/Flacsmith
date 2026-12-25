@@ -1,6 +1,6 @@
 ; Inno Setup 6 — Flacsmith for Windows.
 ; Built by CI (.github/workflows/windows.yml); by hand:
-;   iscc /DAppVersion=0.1.2 /DStageDir=<folder with flacsmith.exe and bin\> /DOutputDir=<output> flacsmith.iss
+;   iscc /DAppVersion=0.1.3 /DStageDir=<folder with flacsmith.exe and bin\> /DOutputDir=<output> flacsmith.iss
 ; StageDir: flacsmith.exe, bin\ (ffmpeg — the app looks for it there first) and licenses\.
 
 #ifndef AppVersion
