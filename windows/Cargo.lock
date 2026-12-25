@@ -1764,7 +1764,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "flacsmith-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dirs 5.0.1",
  "encoding_rs",
@@ -1780,7 +1780,7 @@ dependencies = [
 
 [[package]]
 name = "flacsmith-windows"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dirs 5.0.1",
  "embed-resource",

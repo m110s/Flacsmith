@@ -1,6 +1,6 @@
 [package]
 name = "flacsmith-windows"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Flacsmith for Windows (GPUI Kit UI over flacsmith-core)"
 license = "GPL-3.0-or-later"
