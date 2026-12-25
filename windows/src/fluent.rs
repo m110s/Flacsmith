@@ -59,6 +59,7 @@ pub mod icon {
     pub const PEOPLE: char = '\u{E716}';
     pub const STOP: char = '\u{E71A}';
     pub const EJECT: char = '\u{F847}';
+    pub const TAG: char = '\u{E8EC}';
     pub const SAVE: char = '\u{E74E}';
     pub const ERROR: char = '\u{E783}';
     pub const HEALTH: char = '\u{E95E}';

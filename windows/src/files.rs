@@ -881,9 +881,11 @@ impl FilesView {
             let open_path = p.clone();
             div()
                 .id(("bookmark", ix))
+                // flex_none: more bookmarks scroll instead of squeezing the rows
+                .flex_none()
                 .mx(s(6.))
                 .px(s(10.))
-                .py(s(5.))
+                .h(s(44.))
                 .flex()
                 .items_center()
                 .gap(s(12.))
@@ -898,8 +900,8 @@ impl FilesView {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().truncate().child(name.clone()))
-                        .child(div().text_xs().text_color(f.text2).truncate().child(path.clone())),
+                        .child(div().line_height(s(19.)).truncate().child(name.clone()))
+                        .child(div().text_xs().line_height(s(16.)).text_color(f.text2).truncate().child(path.clone())),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(open_path.clone(), None, cx)))
                 .context_menu(move |menu, _, _| {
@@ -917,7 +919,7 @@ impl FilesView {
                 })
         });
 
-        // Linux: the list is 240 px high (bookmarks.sidebar.set_height_request), the rest
+        // Linux: the list is 200 px high (bookmarks.sidebar.set_height_request), the rest
         // scrolls — the card does not grow with the number of bookmarks
         card(f)
             .id("bookmarks")
@@ -929,7 +931,7 @@ impl FilesView {
             .child(
                 div()
                     .relative()
-                    .h(s(240.))
+                    .h(s(200.))
                     .child(
                         div()
                             .id("bookmark-rows")

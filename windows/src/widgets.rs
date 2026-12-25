@@ -221,8 +221,10 @@ fn selection_pill(f: &Fluent, key: String) -> impl IntoElement {
         )
 }
 
-/// Dialog tabs (Preferences) like a WinUI SelectorBar stretched to the full width:
-/// icon + text without a background, the selected one = primary text + accent pill.
+/// Dialog tabs (Preferences) as folders: a darker strip over the full width, the
+/// selected tab has the dialog's own color, a border on top and the sides and no line
+/// below, so it opens into the page; accent pill under its label. The others stay in
+/// the strip. For dialogs on `chrome_solid`.
 pub fn view_switcher(
     id: impl Into<SharedString>,
     f: &Fluent,
@@ -232,15 +234,23 @@ pub fn view_switcher(
 ) -> Div {
     let id: SharedString = id.into();
     let on_select = Rc::new(on_select);
+    let strip = black().opacity(if f.dark { 0.25 } else { 0.055 });
+    // Dark theme: `stroke` is darker than the background and can't be seen
+    let line = if f.dark { white().opacity(0.12) } else { black().opacity(0.12) };
+    let hover = f.subtle_hover;
     div()
+        .relative()
         .w_full()
+        .h(s(46.))
+        .pt(s(6.))
+        .px(s(12.))
         .flex()
-        .h(s(40.))
-        .gap(s(4.))
+        .bg(strip)
+        // The line under the strip; the selected tab is drawn over it
+        .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(line))
         .children(items.iter().enumerate().map(|(ix, (ch, label))| {
             let on_select = on_select.clone();
             let is_sel = ix == selected;
-            let color = if is_sel { f.text1 } else { f.text2 };
             div()
                 .id(SharedString::from(format!("{id}-{ix}")))
                 .relative()
@@ -251,11 +261,22 @@ pub fn view_switcher(
                 .items_center()
                 .justify_center()
                 .gap(s(8.))
-                .rounded(px(4.))
+                .rounded_t(px(8.))
                 .cursor_pointer()
-                .text_color(color)
-                .hover(|st| st.bg(f.subtle_hover))
-                .child(glyph(*ch).text_color(color))
+                .map(|d| {
+                    if is_sel {
+                        d.bg(f.chrome_solid)
+                            .border_t_1()
+                            .border_l_1()
+                            .border_r_1()
+                            .border_color(line)
+                            .text_color(f.text1)
+                            .font_weight(FontWeight::SEMIBOLD)
+                    } else {
+                        d.text_color(f.text2).hover(move |st| st.bg(hover).text_color(f.text1))
+                    }
+                })
+                .child(glyph(*ch))
                 .child(label.to_string())
                 .when(is_sel, |d| d.child(selection_pill(f, format!("{id}-pill-{ix}"))))
                 .on_click(move |_, window, cx| on_select(ix, window, cx))

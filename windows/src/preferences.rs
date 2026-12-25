@@ -18,7 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::PathBuf;
 
-const PAGES: [(char, &str); 2] = [(icon::SETTINGS, "General"), (icon::STAR, "Tags")];
+const PAGES: [(char, &str); 2] = [(icon::SETTINGS, "General"), (icon::TAG, "Tags")];
 const THEMES: [(ColorScheme, &str); 3] = [(ColorScheme::Light, "Light"), (ColorScheme::Auto, "Auto"), (ColorScheme::Dark, "Dark")];
 
 struct PreferencesView {
@@ -300,7 +300,8 @@ impl Render for PreferencesView {
                 .size_full()
                 .flex()
                 .flex_col()
-                .child(div().pb(s(12.)).child(view_switcher("prefs-pages", &f, &PAGES, self.page, move |ix, _, cx| {
+                // The strip goes from edge to edge: -16 px = the dialog's own padding
+                .child(div().mx(px(-16.)).pb(s(16.)).child(view_switcher("prefs-pages", &f, &PAGES, self.page, move |ix, _, cx| {
                     this.update(cx, |this, cx| {
                         if this.page != ix {
                             this.page = ix;
