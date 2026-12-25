@@ -467,11 +467,13 @@ impl Render for AppView {
 }
 
 /// Every notification goes through here: thin accent border (red for errors) and
-/// rounded corners; place and width are set in `fluent::apply`
+/// rounded corners. The place stays GPUI Kit's own (top right), clear of the buttons below
 pub fn toast(notification: Notification, error: bool, window: &mut Window, cx: &mut App) {
     let f = fluent(cx);
     let edge = if error { f.critical } else { f.accent };
-    window.push_notification(notification.border_color(edge).rounded(px(8.)), cx);
+    let notification = notification.border_color(edge).rounded(px(8.));
+    // Deferred: at startup (files from the command line) the window has no Root yet
+    window.defer(cx, move |window, cx| window.push_notification(notification, cx));
 }
 
 /// Short notification (Linux: toast) — only reports an outcome, no buttons

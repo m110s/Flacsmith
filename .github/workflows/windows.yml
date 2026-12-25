@@ -49,7 +49,7 @@ jobs:
           $ProgressPreference = 'SilentlyContinue'
           $dl = "$env:RUNNER_TEMP\dl"
           New-Item -ItemType Directory -Force $dl | Out-Null
-          $url = "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-$env:FFMPEG_VERSION-essentials_build.zip"
+          $url = "https://github.com/GyanD/codexffmpeg/releases/download/$env:FFMPEG_VERSION/ffmpeg-$env:FFMPEG_VERSION-essentials_build.zip"
           Invoke-WebRequest -Uri $url -OutFile "$dl\ffmpeg.zip"
           $got = (Get-FileHash "$dl\ffmpeg.zip" -Algorithm SHA256).Hash.ToLower()
           if ($got -ne $env:FFMPEG_SHA256) { throw "Checksum mismatch for ${url}: $got" }
