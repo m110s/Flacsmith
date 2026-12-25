@@ -116,8 +116,8 @@ pub fn choice_row(
     row()
         .child(row_title(f, title, subtitle))
         .child(
+            // Bordered like the WinUI ComboBox: it has to look like something to click
             Button::new(id)
-                .ghost()
                 .child(
                     div()
                         .flex()

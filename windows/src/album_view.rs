@@ -9,7 +9,7 @@ use crate::widgets::{card, icon_label, menu_item};
 use crate::{AppView, HEADER_HEIGHT, NARROW_WIDTH};
 use flacsmith_core::album::CoverSource;
 use gpui_kit::component::{
-    Disableable as _, Sizable as _,
+    Disableable as _,
     button::{Button, ButtonVariants as _},
     menu::DropdownMenu as _,
     progress::Progress,
@@ -229,7 +229,8 @@ impl AppView {
             .child(div().text_size(s(22.)).font_weight(FontWeight::BOLD).truncate().child(album))
             .child(div().truncate().child(line2))
             .child(div().text_sm().text_color(f.text2).truncate().child(line3))
-            .when(choices.len() > 1, |d| d.child(self.album_switcher(&choices, active, cx)));
+            // The switcher sits top right: the text moves down so a long title doesn't run under it
+            .when(choices.len() > 1, |d| d.pt(s(30.)).child(self.album_switcher(&choices, active, cx)));
         card(f)
             .flex_none()
             .flex()
@@ -254,8 +255,6 @@ impl AppView {
         let n = items.len();
         div().absolute().top(s(2.)).right(s(2.)).child(
             Button::new("album-switcher")
-                .ghost()
-                .small()
                 .tooltip("Switch Album")
                 .child(
                     div()

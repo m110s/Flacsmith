@@ -9,8 +9,8 @@ use crate::widgets::{group, row, row_title, toggle_group, view_switcher};
 use crate::AppView;
 use flacsmith_core::settings::{AppSettings, ColorScheme, PRESERVABLE_TAGS};
 use gpui_kit::component::{
-    Disableable as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    Disableable as _, WindowExt as _,
+    button::Button,
     scroll::ScrollableElement as _,
     switch::Switch,
 };
@@ -136,6 +136,7 @@ impl PreferencesView {
             .child(
                 Button::new("start-folder")
                     .label("Choose…")
+                    .min_w(px(96.))
                     .disabled(!chosen)
                     .on_click(cx.listener(|this, _, window, cx| this.choose_folder(window, cx))),
             )
@@ -217,8 +218,6 @@ impl PreferencesView {
                     .gap(s(4.))
                     .child(
                         Button::new("threads-minus")
-                            .ghost()
-                            .small()
                             .disabled(threads <= 1)
                             .child(glyph(icon::REMOVE))
                             .on_click(cx.listener(step(-1))),
@@ -226,8 +225,6 @@ impl PreferencesView {
                     .child(div().w(s(40.)).flex().justify_center().child(threads.to_string()))
                     .child(
                         Button::new("threads-plus")
-                            .ghost()
-                            .small()
                             .disabled(threads >= 32)
                             .child(glyph(icon::ADD))
                             .on_click(cx.listener(step(1))),

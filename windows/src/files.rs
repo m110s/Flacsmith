@@ -430,7 +430,7 @@ impl FilesView {
         let what = items_label(&paths);
         self.clipboard = Some((paths, op));
         let verb = if op == ClipOp::Cut { "cut" } else { "copied" };
-        window.push_notification(Notification::info(format!("{} {} — paste with Ctrl+V", capitalize(&what), verb)), cx);
+        crate::toast(Notification::info(format!("{} {} — paste with Ctrl+V", capitalize(&what), verb)), false, window, cx);
         cx.notify();
     }
 
@@ -462,7 +462,7 @@ impl FilesView {
                     }
                 }
                 if !problems.is_empty() {
-                    window.push_notification(Notification::error(problems.join("\n")).title("Paste"), cx);
+                    crate::toast(Notification::error(problems.join("\n")).title("Paste"), true, window, cx);
                 }
                 cx.notify();
             })
@@ -478,8 +478,8 @@ impl FilesView {
         }
         let what = items_label(&paths);
         match shell::move_to_recycle_bin(&paths) {
-            Ok(()) => window.push_notification(Notification::info(format!("{} moved to the Recycle Bin", capitalize(&what))), cx),
-            Err(e) => window.push_notification(Notification::error(e), cx),
+            Ok(()) => crate::toast(Notification::info(format!("{} moved to the Recycle Bin", capitalize(&what))), false, window, cx),
+            Err(e) => crate::toast(Notification::error(e), true, window, cx),
         }
         self.reload(None);
         cx.notify();
@@ -504,7 +504,7 @@ impl FilesView {
             },
             move |window, cx| {
                 if let Err(e) = shell::delete_permanently(&paths) {
-                    window.push_notification(Notification::error(e), cx);
+                    crate::toast(Notification::error(e), true, window, cx);
                 }
                 view.update(cx, |this, cx| {
                     this.reload(None);
@@ -523,7 +523,7 @@ impl FilesView {
             paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n")
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        window.push_notification(Notification::info("Path copied"), cx);
+        crate::toast(Notification::info("Path copied"), false, window, cx);
     }
 
     fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -550,7 +550,7 @@ impl FilesView {
                         })
                         .ok();
                     }
-                    Err(e) => window.push_notification(Notification::error(format!("Could not rename: {}", e)), cx),
+                    Err(e) => crate::toast(Notification::error(format!("Could not rename: {}", e)), true, window, cx),
                 }
             },
         );
@@ -569,7 +569,7 @@ impl FilesView {
                     })
                     .ok();
                 }
-                Err(e) => window.push_notification(Notification::error(format!("Could not create the folder: {}", e)), cx),
+                Err(e) => crate::toast(Notification::error(format!("Could not create the folder: {}", e)), true, window, cx),
             }
         });
     }
@@ -579,7 +579,7 @@ impl FilesView {
     fn add_bookmark(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let p = path.to_string_lossy().to_string();
         if self.bookmarks.iter().any(|(_, b)| *b == p) {
-            window.push_notification(Notification::info("This folder is already in Bookmarks"), cx);
+            crate::toast(Notification::info("This folder is already in Bookmarks"), false, window, cx);
             return;
         }
         self.bookmarks.insert(0, (browse::display_name(&path), p));

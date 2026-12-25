@@ -13,7 +13,7 @@ use flacsmith_core::library::{self, format_file_size, track_number, track_title}
 use flacsmith_core::models::{AudioFile, ConversionProfile};
 use flacsmith_core::settings::AppSettings;
 use gpui_kit::component::{
-    Disableable as _, Sizable as _, WindowExt as _,
+    Disableable as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     checkbox::Checkbox,
     scroll::ScrollableElement as _,
@@ -126,8 +126,7 @@ impl Render for ConvertView {
         let n = self.checked.iter().filter(|c| **c).count();
         let all = n == eligible;
         let toggle = Button::new("convert-toggle-all")
-            .ghost()
-            .small()
+            .min_w(px(96.))
             .label(if all { "Select None" } else { "Select All" })
             .on_click(cx.listener(move |this, _, _, cx| {
                 let p = this.profile;

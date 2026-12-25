@@ -466,13 +466,21 @@ impl Render for AppView {
     }
 }
 
+/// Every notification goes through here: thin accent border (red for errors) and
+/// rounded corners; place and width are set in `fluent::apply`
+pub fn toast(notification: Notification, error: bool, window: &mut Window, cx: &mut App) {
+    let f = fluent(cx);
+    let edge = if error { f.critical } else { f.accent };
+    window.push_notification(notification.border_color(edge).rounded(px(8.)), cx);
+}
+
 /// Short notification (Linux: toast) — only reports an outcome, no buttons
 pub fn notify(window: &mut Window, cx: &mut App, text: impl Into<SharedString>) {
-    window.push_notification(Notification::info(text.into()), cx);
+    toast(Notification::info(text.into()), false, window, cx);
 }
 
 pub fn notify_error(window: &mut Window, cx: &mut App, text: impl Into<SharedString>) {
-    window.push_notification(Notification::error(text.into()), cx);
+    toast(Notification::error(text.into()), true, window, cx);
 }
 
 /// Icon button in the title bar. Reacts on mouse down: in the Windows title bar the

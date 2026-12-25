@@ -7,7 +7,7 @@
 
 use crate::dialogs::{self, choice_row, footer, group_title, list_card, property_row, rows_card, switch_row};
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
-use crate::widgets::{Tip as _, row};
+use crate::widgets::{Tip as _, icon_label, row};
 use crate::AppView;
 use flacsmith_core::album::Album;
 use flacsmith_core::mb_apply;
@@ -456,8 +456,8 @@ impl Render for MbView {
             results.iter().enumerate().map(|(i, r)| self.release_row(&f, i, r, fits.get(i).cloned().flatten(), cx)).collect();
 
         let search_btn = Button::new("mb-search")
-            .label("Search")
-            .small()
+            .min_w(px(96.))
+            .child(icon_label(glyph(icon::SEARCH), "Search"))
             .disabled(self.busy)
             .on_click(cx.listener(|this, _, window, cx| this.search(window, cx)));
         let view = cx.entity().downgrade();
@@ -676,9 +676,8 @@ impl Render for PreviewView {
                     .child(
                         half().child(div().flex_1().child(format!("Your files ({})", self.local_count))).child(
                             Button::new("mb-show-tags")
-                                .ghost()
-                                .small()
-                                .label(if show_tags { "Show filenames" } else { "Show tags" })
+                                .min_w(px(128.))
+                                .label(if show_tags { "Show Filenames" } else { "Show Tags" })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.show_tags = !this.show_tags;
                                     cx.notify();

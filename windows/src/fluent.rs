@@ -312,6 +312,11 @@ pub fn apply(dark: bool, mica: bool, font_size: f32, cx: &mut App) {
         // Windows 11: the scrollbar shows while the pointer is over the area.
         t.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
 
+        // Notifications: bottom center (like AdwToast on Linux), above the Save bar's edge
+        t.notification.placement = Anchor::BottomCenter;
+        t.notification.margins.bottom = px(24.);
+        t.notification.width = px(360.);
+
         // gpui-kit's Root paints this under the whole window: over Mica it must
         // be clear or the backdrop never shows (the window looked plain white).
         // Surfaces that use it (dialogs) set `f.card` themselves.

@@ -9,8 +9,8 @@ use crate::{AppView, notify, notify_error};
 use flacsmith_core::models::AudioFile;
 use flacsmith_core::rename::{self, PATTERN_HELP, RENAME_PATTERNS};
 use gpui_kit::component::{
-    Disableable as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    Disableable as _, WindowExt as _,
+    button::Button,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -73,8 +73,6 @@ impl Render for RenameView {
         let current: Vec<&std::path::Path> = self.files.iter().map(|f| f.path.as_path()).collect();
         let can_restore = rename::names_differ(&current, &self.originals);
         let restore = Button::new("rename-restore")
-            .ghost()
-            .small()
             .label("Restore Original Names")
             .disabled(!can_restore)
             .on_click(cx.listener(|this, _, window, cx| {
