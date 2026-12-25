@@ -54,7 +54,7 @@ enum EditEnd {
 
 /// Rows have the height of two lines whether or not there is a second line
 /// (Linux: TWO_LINES_PX — a row must not grow when its track starts playing)
-const ROW_HEIGHT: f32 = 52.;
+const ROW_HEIGHT: f32 = 60.;
 
 impl AppView {
     // ── Selection ──────────────────────────────────────────────────────────
@@ -185,9 +185,12 @@ impl AppView {
             for (_, text) in headers.iter().filter(|(at, _)| *at == i) {
                 children.push(
                     div()
+                        .flex_none()
                         .px(s(14.))
                         .pt(s(14.))
-                        .pb(s(4.))
+                        .pb(s(8.))
+                        .border_b_1()
+                        .border_color(f.row_line())
                         .text_sm()
                         .font_weight(FontWeight::BOLD)
                         .text_color(f.text2)
@@ -196,7 +199,18 @@ impl AppView {
                         .into_any_element(),
                 );
             }
-            children.push(self.render_track_row(f, i, file, window, cx).into_any_element());
+            let last = i + 1 == files.len();
+            // The line belongs to the slot, the highlight is inset inside it. flex_none:
+            // otherwise the rows shrink to fit the card instead of scrolling
+            children.push(
+                div()
+                    .flex_none()
+                    .h(s(ROW_HEIGHT))
+                    .p(s(4.))
+                    .when(!last, |d| d.border_b_1().border_color(f.row_line()))
+                    .child(self.render_track_row(f, i, file, window, cx))
+                    .into_any_element(),
+            );
         }
         card(f)
             .flex_1()
@@ -230,7 +244,6 @@ impl AppView {
                             .size_full()
                             .flex()
                             .flex_col()
-                            .py(s(4.))
                             .overflow_y_scroll()
                             .track_scroll(&self.list_scroll)
                             .children(children),
@@ -343,8 +356,7 @@ impl AppView {
         div()
             .id(("track-row", ix))
             .group(group.clone())
-            .mx(s(4.))
-            .h(s(ROW_HEIGHT))
+            .size_full()
             .px(s(8.))
             .flex()
             .items_center()

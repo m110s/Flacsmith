@@ -58,6 +58,7 @@ pub mod icon {
     pub const VIEW_ALL: char = '\u{E8A9}';
     pub const PEOPLE: char = '\u{E716}';
     pub const STOP: char = '\u{E71A}';
+    pub const EJECT: char = '\u{F847}';
     pub const SAVE: char = '\u{E74E}';
     pub const ERROR: char = '\u{E783}';
     pub const HEALTH: char = '\u{E95E}';
@@ -111,6 +112,13 @@ pub struct Fluent {
 }
 
 impl Global for Fluent {}
+
+impl Fluent {
+    /// Line between the rows of a list in a card (`divider` is too faint on white)
+    pub fn row_line(&self) -> Hsla {
+        if self.dark { self.divider } else { self.stroke }
+    }
+}
 
 pub fn fluent(cx: &App) -> &Fluent {
     cx.global::<Fluent>()

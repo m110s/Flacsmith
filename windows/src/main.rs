@@ -38,7 +38,7 @@ mod window_state;
 use files::{FilesEvent, FilesView};
 use flacsmith_core::album::Album;
 use flacsmith_core::settings::{AppSettings, ColorScheme};
-use fluent::{Fluent, fluent, glyph, icon, s};
+use fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
 use gpui_kit::component::{
     TitleBar, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -162,7 +162,7 @@ impl AppView {
         let mut album = Album::new();
         album.set_require_hires(AppSettings::load().require_hires_conversion);
         album.take_events();
-        let mut this = Self {
+        let this = Self {
             files,
             album,
             focus,
@@ -189,7 +189,12 @@ impl AppView {
         // flacsmith.exe <files / folders>… ("Open with" from Explorer)
         let args: Vec<PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
         if !args.is_empty() {
-            this.open_paths(args, false, window, cx);
+            // Deferred: the window's root is not there yet, so a notification from here
+            // ("Reading 16 files…") would panic
+            let view = cx.entity().downgrade();
+            window.defer(cx, move |window, cx| {
+                view.update(cx, |this, cx| this.open_paths(args, false, window, cx)).ok();
+            });
         }
         // Later runs ("Open with" while running) send their paths here
         if let Some(mut messages) = messages {
@@ -308,16 +313,30 @@ impl AppView {
             .child(self.render_content_header(f, caption_w, cx))
     }
 
-    /// `+` (Linux: split button Open Folder… / Open Files…)
-    fn open_menu(&self, f: &Fluent, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    /// Split button like on Linux: `+` opens a folder, `▾` the menu Open Folder… / Open Files…
+    fn open_menu(&self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focus = self.focus.clone();
-        let trigger = Button::new("open-menu").ghost().tooltip("Open").child(glyph(icon::ADD));
-        widgets::shadow_dropdown("open-menu-popup", Anchor::TopLeft, trigger, f, window, cx, move |menu, _, _| {
+        let trigger =
+            Button::new("open-menu").ghost().compact().tooltip("Open Folder or Files").child(glyph_sized(icon::CHEVRON_DOWN, 10.));
+        let menu = widgets::shadow_dropdown("open-menu-popup", Anchor::TopLeft, trigger, f, window, cx, move |menu, _, _| {
             menu.min_w(px(240.))
                 .action_context(focus.clone())
                 .item(menu_item("Open Folder…").action(Box::new(OpenFolder)))
                 .item(menu_item("Open Files…").action(Box::new(OpenFiles)))
-        })
+        });
+        div()
+            .flex()
+            .items_center()
+            .rounded(px(4.))
+            .bg(f.subtle_hover)
+            .child(title_bar_button(
+                "open-folder",
+                icon::ADD,
+                "Open Folder… (Ctrl+O)",
+                cx.listener(|this, _, window, cx| this.pick_folder(window, cx)),
+            ))
+            .child(div().w(px(1.)).h(s(16.)).bg(f.text3.opacity(0.4)))
+            .child(menu)
     }
 
     /// Main menu (Linux: open-menu in the sidebar header bar)

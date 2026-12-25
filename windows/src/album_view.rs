@@ -65,7 +65,7 @@ impl AppView {
             .when(loaded && self.conversion.is_none(), |d| {
                 d.child(crate::title_bar_button(
                     "close-album",
-                    icon::CANCEL,
+                    icon::EJECT,
                     "Close Album",
                     cx.listener(|this, _, window, cx| this.close_album(window, cx)),
                 ))
@@ -361,53 +361,49 @@ impl AppView {
     }
 
     /// Linux "layout A": Tags (Edit · MusicBrainz · From Names) left, Files (Rename ·
-    /// Convert) right; narrow window → only icons (name in the tooltip)
+    /// Convert) right, each group under its small caption; narrow window → only icons
+    /// (name in the tooltip)
     fn render_action_bar(&self, f: &Fluent, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.conversion.is_some() || self.saving;
         let locked = self.album.needs_conversion();
         let tags_off = busy || locked;
+        let content = |ch: char, label: &'static str| if narrow { glyph(ch) } else { icon_label(glyph(ch), label) };
         let action = |id: &'static str, ch: char, label: &'static str, tip: &'static str, disabled: bool| {
-            Button::new(id)
-                .ghost()
-                .tooltip(tip)
-                .disabled(disabled)
-                .child(if narrow { glyph(ch) } else { icon_label(glyph(ch), label) })
+            Button::new(id).tooltip(tip).disabled(disabled).child(content(ch, label))
         };
-        let section = |text: &'static str| div().text_xs().text_color(f.text2).font_weight(FontWeight::BOLD).child(text);
+        let group = |caption: &'static str, buttons: Vec<Button>| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(s(6.))
+                .child(div().text_xs().text_color(f.text2).font_weight(FontWeight::SEMIBOLD).child(caption))
+                .child(div().flex().gap(s(6.)).children(buttons))
+        };
+        let tags = vec![
+            action("act-edit", icon::EDIT, "Edit", "Edit Album…", tags_off)
+                .on_click(cx.listener(|this, _, window, cx| crate::edit_album::open(this, window, cx))),
+            action("act-mb", icon::GLOBE, "MusicBrainz", "Fill tags from MusicBrainz…", tags_off)
+                .on_click(cx.listener(|this, _, window, cx| crate::musicbrainz::open(this, window, cx))),
+            action("act-names", icon::DOCUMENT, "From Names", "Tags from Filenames…", tags_off)
+                .on_click(cx.listener(|this, _, window, cx| crate::filenames::open(this, window, cx))),
+        ];
+        let convert = action("act-convert", icon::SYNC, "Convert", "Convert…", busy)
+            .on_click(cx.listener(|this, _, window, cx| this.open_convert(window, cx)));
+        let files = vec![
+            action("act-rename", icon::RENAME, "Rename", "Rename Files…", busy || self.album.is_cue())
+                .on_click(cx.listener(|this, _, window, cx| crate::rename::open(this, window, cx))),
+            // Suggested when the album needs conversion
+            if locked { convert.primary() } else { convert },
+        ];
         div()
-            .px(s(10.))
-            .py(s(6.))
+            .px(s(12.))
+            .pt(s(8.))
+            .pb(s(12.))
             .flex()
-            .items_center()
-            .gap(s(4.))
-            .child(section("TAGS").mr(s(4.)))
-            .child(
-                action("act-edit", icon::EDIT, "Edit Album…", "Edit Album…", tags_off)
-                    .on_click(cx.listener(|this, _, window, cx| crate::edit_album::open(this, window, cx))),
-            )
-            .child(
-                action("act-mb", icon::GLOBE, "MusicBrainz…", "Fill tags from MusicBrainz…", tags_off)
-                    .on_click(cx.listener(|this, _, window, cx| crate::musicbrainz::open(this, window, cx))),
-            )
-            .child(
-                action("act-names", icon::RENAME, "From Names…", "Tags from Filenames…", tags_off)
-                    .on_click(cx.listener(|this, _, window, cx| crate::filenames::open(this, window, cx))),
-            )
-            .child(div().flex_1())
-            .child(section("FILES").mr(s(4.)))
-            .child(
-                action("act-rename", icon::DOCUMENT, "Rename…", "Rename Files…", busy || self.album.is_cue())
-                    .on_click(cx.listener(|this, _, window, cx| crate::rename::open(this, window, cx))),
-            )
-            .child({
-                let b = Button::new("act-convert")
-                    .tooltip("Convert…")
-                    .disabled(busy)
-                    .child(if narrow { glyph(icon::SYNC) } else { icon_label(glyph(icon::SYNC), "Convert…") })
-                    .on_click(cx.listener(|this, _, window, cx| this.open_convert(window, cx)));
-                // Suggested when the album needs conversion
-                if locked { b.primary() } else { b.ghost() }
-            })
+            .justify_between()
+            .gap(s(12.))
+            .child(group("Tags", tags))
+            .child(group("Files", files))
     }
 
     /// Linux: GtkRevealer bar under the track list ("Unsaved Changes" · Revert · Save)
