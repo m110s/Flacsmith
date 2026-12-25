@@ -86,9 +86,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $ffmpeg = "$env:RUNNER_TEMP\stage\bin\ffmpeg.exe"
-          & $ffmpeg -version | Select-Object -First 1
+          # Whole output first: Select-Object -First 1 in the pipe stops ffmpeg early and
+          # leaves $LASTEXITCODE empty
+          $version = & $ffmpeg -version
           if ($LASTEXITCODE -ne 0) { throw "ffmpeg.exe does not run (exit $LASTEXITCODE)" }
+          $version[0]
           $encoders = & $ffmpeg -hide_banner -encoders
+          if ($LASTEXITCODE -ne 0) { throw "ffmpeg.exe -encoders failed (exit $LASTEXITCODE)" }
           foreach ($e in 'flac', 'libmp3lame', 'libopus') {
             if (-not ($encoders | Select-String -SimpleMatch " $e ")) { throw "ffmpeg.exe has no $e encoder" }
           }
