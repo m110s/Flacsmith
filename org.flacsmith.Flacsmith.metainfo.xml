@@ -48,6 +48,14 @@
     <content_attribute id="social-info">mild</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.1.5" date="2026-12-30">
+      <description>
+        <ul>
+          <li>Windows: Settings is now a page of the window, in the look of Windows 11 Settings, with navigation, a search field and more groups</li>
+          <li>Windows: keyboard shortcuts and About are pages of Settings</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-12-30">
       <description>
         <ul>
