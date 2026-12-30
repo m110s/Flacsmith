@@ -53,6 +53,7 @@
         <ul>
           <li>Windows: Settings is now a page of the window, in the look of Windows 11 Settings, with navigation, a search field and more groups</li>
           <li>Windows: keyboard shortcuts and About are pages of Settings</li>
+          <li>Linux: the style is chosen from small pictures of the window: System, Light and Dark</li>
         </ul>
       </description>
     </release>

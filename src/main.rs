@@ -3,6 +3,7 @@ mod application;
 mod config;
 mod preferences;
 mod sidebar;
+mod theme_picker;
 mod window;
 
 // Logika bez UI-ja je u flacsmith-core (deli je i Windows verzija); putanje

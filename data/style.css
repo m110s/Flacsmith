@@ -52,11 +52,6 @@
     animation: drop-pulse 1.5s ease-in-out infinite;
 }
 
-/* Preferences > Appearance: Light/Auto/Dark AdwToggleGroup, ista mera (40px grupa, 34px toggle). */
-toggle-group.theme-toggle-group > toggle {
-    min-height: 34px;
-}
-
 /* Cover art thumbnail */
 .cover-button {
     padding: 0;
