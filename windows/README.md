@@ -59,5 +59,5 @@ For testing: `FLACSMITH_THEME=dark|light` overrides the theme.
 - [x] Convert… (FLAC 16/44.1, Opus, MP3), originals in `Original/`, Delete Original Files…
 - [x] Edit Album…, Tags from Filenames…, MusicBrainz… (by album / disc, release preview),
       Rename Files…; all tag changes stay pending until Save
-- [x] Preferences, Keyboard Shortcuts, About
+- [x] Settings (a page of the window with navigation and search), Keyboard Shortcuts, About
 - [ ] Search in the file browser (as on Linux)

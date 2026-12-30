@@ -247,7 +247,7 @@ impl AppView {
         self.player_play(id, (fraction as f64 * len as f64) as u64, paused, cx);
     }
 
-    /// Every 250 ms: position; at the end stop or play the next track (Preferences ›
+    /// Every 250 ms: position; at the end stop or play the next track (Settings ›
     /// Playback › At End of Track)
     pub fn player_tick(&mut self, cx: &mut Context<Self>) {
         if self.player.ended() {

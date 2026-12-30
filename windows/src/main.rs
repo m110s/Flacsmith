@@ -24,8 +24,10 @@ mod filenames;
 mod fluent;
 mod musicbrainz;
 mod player;
-mod preferences;
 mod rename;
+mod settings;
+#[allow(dead_code)]
+mod settings_ui;
 #[allow(dead_code)]
 mod shell;
 mod shortcuts;
@@ -57,7 +59,7 @@ actions!(
         OpenFolder,
         OpenFiles,
         Save,
-        Preferences,
+        Settings,
         ShowShortcuts,
         About,
         Quit,
@@ -127,6 +129,8 @@ pub struct AppView {
     pub album_watch: Option<album_ops::AlbumWatch>,
     pub player: player::Player,
     pub ctx_menu: Option<CtxMenu>,
+    /// Settings over the whole window (settings.rs)
+    pub settings: Option<Entity<settings::SettingsView>>,
     /// Closing was confirmed (unsaved changes) — the next close request goes through
     pub force_close: bool,
     dark: bool,
@@ -181,6 +185,7 @@ impl AppView {
             album_watch: None,
             player: player::Player::default(),
             ctx_menu: None,
+            settings: None,
             force_close: false,
             dark,
             mica,
@@ -207,6 +212,7 @@ impl AppView {
                         .update_in(cx, |this, window, cx| {
                             window.activate_window();
                             if !paths.is_empty() {
+                                this.close_settings(window, cx);
                                 this.open_paths(paths, false, window, cx);
                             }
                         })
@@ -347,7 +353,7 @@ impl AppView {
         widgets::shadow_dropdown("main-menu-popup", Anchor::TopRight, trigger, f, window, cx, move |menu, _, _| {
             menu.min_w(px(260.))
                 .action_context(focus.clone())
-                .item(menu_item("Preferences").action(Box::new(Preferences)))
+                .item(menu_item("Settings").action(Box::new(Settings)))
                 .item(menu_item("Keyboard Shortcuts").action(Box::new(ShowShortcuts)))
                 .separator()
                 .item(menu_item("About Flacsmith").action(Box::new(About)))
@@ -392,7 +398,7 @@ impl AppView {
         cx.notify();
     }
 
-    /// Preferences closed or changed: options that apply right away
+    /// Settings changed: options that apply right away
     pub fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_theme(window, cx);
         let require = AppSettings::load().require_hires_conversion;
@@ -423,18 +429,22 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
-        let sidebar_w = Self::sidebar_width(window);
+        let page = match self.settings.clone() {
+            Some(settings) => settings_ui::window_page(settings.into(), HEADER_HEIGHT, cx, Self::leave_settings, Self::close_settings),
+            None => self.render_main(&f, window, cx),
+        };
         div()
             .size_full()
-            .flex()
-            .flex_col()
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.pick_folder(window, cx)))
-            .on_action(cx.listener(|this, _: &OpenFiles, window, cx| this.pick_files(window, cx)))
-            .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
-            .on_action(cx.listener(|_, _: &Preferences, window, cx| preferences::open(cx.entity().downgrade(), window, cx)))
-            .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| shortcuts::open(window, cx)))
-            .on_action(cx.listener(|_, _: &About, window, cx| about::open(window, cx)))
+            // Not while Settings covers the album
+            .when(self.settings.is_none(), |d| {
+                d.on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.pick_folder(window, cx)))
+                    .on_action(cx.listener(|this, _: &OpenFiles, window, cx| this.pick_files(window, cx)))
+                    .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
+            })
+            .on_action(cx.listener(|this, _: &Settings, window, cx| this.open_settings(None, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.open_settings(Some(settings::Page::Shortcuts), window, cx)))
+            .on_action(cx.listener(|this, _: &About, window, cx| this.open_settings(Some(settings::Page::About), window, cx)))
             .on_action(cx.listener(|this, _: &Quit, window, cx| {
                 if this.should_close(window, cx) {
                     window.remove_window();
@@ -444,7 +454,20 @@ impl Render for AppView {
             .bg(f.layer)
             .font_family(fluent::ui_font())
             .text_color(f.text1)
-            .child(self.render_title_bar(&f, sidebar_w, window, cx))
+            .child(page)
+            .when_some(self.render_ctx_menu(&f, cx), |d, menu| d.child(menu))
+    }
+}
+
+impl AppView {
+    /// Title bar, Files and the album (everything but Settings)
+    fn render_main(&mut self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let sidebar_w = Self::sidebar_width(window);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.render_title_bar(f, sidebar_w, window, cx))
             .child(
                 div()
                     .flex()
@@ -461,9 +484,8 @@ impl Render for AppView {
                             .pt(s(12.))
                             .child(self.files.clone()),
                     )
-                    .child(self.render_content(&f, window, cx)),
+                    .child(self.render_content(f, window, cx)),
             )
-            .when_some(self.render_ctx_menu(&f, cx), |d, menu| d.child(menu))
     }
 }
 
@@ -502,7 +524,7 @@ pub fn title_bar_button(
         .child(Button::new(id).ghost().tooltip(tooltip).child(glyph(ch)))
 }
 
-/// FLACSMITH_THEME=dark|light (testing) > Preferences › Appearance > Windows
+/// FLACSMITH_THEME=dark|light (testing) > Settings › Appearance > Windows
 fn wants_dark(system: WindowAppearance) -> bool {
     match std::env::var("FLACSMITH_THEME").as_deref() {
         Ok("dark") => return true,
@@ -531,13 +553,14 @@ fn main() {
             KeyBinding::new("ctrl-o", OpenFolder, None),
             KeyBinding::new("ctrl-shift-o", OpenFiles, None),
             KeyBinding::new("ctrl-s", Save, None),
-            KeyBinding::new("ctrl-,", Preferences, None),
+            KeyBinding::new("ctrl-,", Settings, None),
             KeyBinding::new("ctrl-?", ShowShortcuts, None),
             KeyBinding::new("ctrl-q", Quit, None),
         ]);
         track_list::bind_keys(cx);
         files::bind_keys(cx);
         confirm::bind_keys(cx);
+        settings_ui::bind_keys(cx);
         // FFmpeg is looked up once (app folder, Program Files, winget, PATH); the first
         // lookup starts the tool — here, not in the UI thread later
         flacsmith_core::tools::prefetch(&["ffmpeg"]);
