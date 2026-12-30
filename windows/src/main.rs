@@ -254,6 +254,7 @@ impl AppView {
             fluent::apply(dark, self.mica, 14., cx);
             cx.refresh_windows();
         }
+        window_state::set_dark_frame(window, dark, cx);
     }
 
     /// Linux: NavigationSplitView, 36 % of the width, 360–520 px
@@ -558,6 +559,9 @@ fn main() {
             ..TitleBar::window_options()
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
+            // Alt+Tab and the taskbar
+            window.set_window_title("Flacsmith");
+            window_state::set_dark_frame(window, dark, cx);
             let messages = messages.take();
             let view = cx.new(|cx| AppView::new(dark, mica, messages, window, cx));
             let weak = view.downgrade();

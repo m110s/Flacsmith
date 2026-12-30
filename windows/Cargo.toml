@@ -30,7 +30,8 @@ rodio = { version = "0.20", default-features = false }
 embed-resource = "3"
 
 [target.'cfg(windows)'.dependencies]
-winapi = { version = "0.3", features = ["winuser", "winreg", "shellapi", "fileapi", "handleapi", "winbase", "namedpipeapi", "errhandlingapi", "winerror", "minwindef", "winnt"] }
+winapi = { version = "0.3", features = ["winuser", "winreg", "shellapi", "fileapi", "handleapi", "winbase", "namedpipeapi", "errhandlingapi", "winerror", "minwindef", "winnt", "dwmapi", "windef"] }
+raw-window-handle = "0.6"
 
 [profile.release]
 opt-level = 3

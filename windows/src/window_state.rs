@@ -75,3 +75,35 @@ pub fn save(bounds: WindowBounds) {
         let _ = std::fs::write(path(), text);
     }
 }
+
+/// Mica and the window frame follow the style of the APP. GPUI ties them to the system style,
+/// so the dark style on a light Windows had a light background under light text.
+#[cfg(windows)]
+pub fn set_dark_frame(window: &Window, dark: bool, cx: &mut App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+    let hwnd = handle.hwnd.get();
+    // When the system style changes, GPUI sets its own value only AFTER our event
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+        unsafe { set_dark_attribute(hwnd as winapi::shared::windef::HWND, dark) };
+    })
+    .detach();
+    unsafe { set_dark_attribute(hwnd as winapi::shared::windef::HWND, dark) };
+}
+
+#[cfg(not(windows))]
+pub fn set_dark_frame(_: &Window, _: bool, _: &mut App) {}
+
+#[cfg(windows)]
+unsafe fn set_dark_attribute(hwnd: winapi::shared::windef::HWND, dark: bool) {
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    let value: winapi::shared::minwindef::BOOL = dark.into();
+    winapi::um::dwmapi::DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
+        &value as *const _ as _,
+        std::mem::size_of_val(&value) as u32,
+    );
+}

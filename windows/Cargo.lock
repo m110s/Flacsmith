@@ -1788,6 +1788,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "notify 6.1.1",
+ "raw-window-handle",
  "rfd",
  "rodio",
  "serde",
