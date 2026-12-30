@@ -29,6 +29,7 @@ const CONTEXT: &str = "Settings";
 /// Menus with more items than this scroll (fonts)
 const LONG_MENU: usize = 14;
 const MINUS: char = '\u{E738}';
+const GRIPPER: char = '\u{E76F}';
 
 actions!(settings_page, [LeaveSettings, SearchSettings, NextPage, PreviousPage]);
 
@@ -65,6 +66,7 @@ pub struct Card {
     full: Option<AnyElement>,
     subs: Vec<Card>,
     enabled: bool,
+    on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
 }
 
 impl Card {
@@ -85,6 +87,7 @@ impl Card {
             full: None,
             subs: Vec::new(),
             enabled: true,
+            on_click: None,
         }
     }
 
@@ -134,6 +137,12 @@ impl Card {
         self
     }
 
+    /// The whole row reacts (one of several to choose from)
+    pub fn on_click(mut self, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(on_click));
+        self
+    }
+
     /// Every word of the search (lower case) is somewhere in the texts
     fn matches(&self, words: &[String], section: &str) -> bool {
         let mut text = format!("{section} {} {} {}", self.title, self.description.as_deref().unwrap_or_default(), self.keywords);
@@ -147,10 +156,13 @@ impl Card {
     fn row(self, f: &Fluent, sub: bool) -> Div {
         // Under the title of the card: padding, icon, gap
         let indent = s(16. + 16. + 16.);
+        let hover = f.subtle_hover;
         div()
             .when(!self.enabled, |d| d.opacity(0.5))
             .child(
                 div()
+                    .id(self.title.clone())
+                    .when_some(self.on_click, |d, on_click| d.cursor_pointer().hover(move |d| d.bg(hover)).on_click(on_click))
                     .min_h(s(if sub { 48. } else { 64. }))
                     .py(s(10.))
                     .pr(s(16.))
@@ -417,6 +429,213 @@ pub fn shortcut_sections(sections: &'static [KeySection]) -> Vec<Section> {
 /// Plain button at the end of a card
 pub fn button(id: &'static str, label: impl Into<SharedString>) -> Button {
     Button::new(id).label(label).min_w(s(96.)).with_size(gpui_kit::component::Size::Medium)
+}
+
+/// “Add” over a list, in the row of its card
+pub fn add_button(id: &'static str) -> Button {
+    Button::new(id)
+        .min_w(s(96.))
+        .child(div().flex().items_center().gap(s(8.)).child(crate::fluent::glyph_sized(icon::ADD, 12.)).child("Add"))
+}
+
+// ── Lists ────────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Copy)]
+pub enum ListChange {
+    Move { from: usize, to: usize },
+    Remove(usize),
+}
+
+/// Rows the user puts in order (drag, or the ⋯ menu; the first one is the default), or
+/// just a set of them. For `Card::full`.
+pub struct ItemList {
+    pub id: &'static str,
+    /// Name and what is under it
+    pub rows: Vec<(SharedString, SharedString)>,
+    pub ordered: bool,
+    /// Fewer than this can't stay
+    pub min_len: usize,
+    /// In place of the rows when there are none
+    pub empty: &'static str,
+    /// Scroll the page to the last row (just added)
+    pub reveal: Option<ScrollHandle>,
+}
+
+/// Row being dragged
+#[derive(Clone)]
+struct DraggedRow {
+    list: &'static str,
+    from: usize,
+    title: SharedString,
+}
+
+impl Render for DraggedRow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let f = crate::fluent::fluent(cx).clone();
+        surface(&f)
+            .shadow_md()
+            .px(s(12.))
+            .py(s(8.))
+            .font_family(crate::fluent::ui_font())
+            .text_color(f.text1)
+            .flex()
+            .items_center()
+            .gap(s(8.))
+            .child(glyph(GRIPPER).text_color(f.text2))
+            .child(self.title.clone())
+    }
+}
+
+impl ItemList {
+    pub fn render(
+        self,
+        f: &Fluent,
+        window: &mut Window,
+        cx: &mut App,
+        on_change: impl Fn(ListChange, &mut Window, &mut App) + 'static,
+    ) -> Div {
+        let Self { id: list, rows, ordered, min_len, empty, reveal } = self;
+        let count = rows.len();
+        if count == 0 {
+            return div().py(s(14.)).px(s(48.)).text_color(f.text2).child(empty);
+        }
+        let on_change: Rc<dyn Fn(ListChange, &mut Window, &mut App)> = Rc::new(on_change);
+        // A few rows above the last one, so that it is not alone at the edge
+        let anchor = reveal.map(ScrollAnchor::for_handle);
+        if let Some(anchor) = &anchor {
+            anchor.scroll_to(window, cx);
+        }
+        let anchor_row = count.saturating_sub(6);
+        let mut body = div();
+        for (ix, (title, detail)) in rows.into_iter().enumerate() {
+            let drop_color = f.accent.opacity(0.12);
+            let end = if ordered {
+                let menu_change = on_change.clone();
+                let trigger = Button::new(SharedString::from(format!("{list}-more-{ix}"))).ghost().tooltip("More").child(glyph(icon::MORE));
+                shadow_dropdown(format!("{list}-menu-{ix}"), Anchor::TopRight, trigger, f, window, cx, move |menu, _, _| {
+                    let item = |label: &'static str, enabled: bool, change: ListChange| {
+                        let on_change = menu_change.clone();
+                        menu_item(label).disabled(!enabled).on_click(move |_, window, cx| on_change(change, window, cx))
+                    };
+                    menu.min_w(px(180.))
+                        .item(item("Make default", ix > 0, ListChange::Move { from: ix, to: 0 }))
+                        .item(item("Move up", ix > 0, ListChange::Move { from: ix, to: ix.saturating_sub(1) }))
+                        .item(item("Move down", ix + 1 < count, ListChange::Move { from: ix, to: ix + 1 }))
+                        .separator()
+                        .item(item("Remove", count > min_len, ListChange::Remove(ix)))
+                })
+                .into_any_element()
+            } else {
+                let on_change = on_change.clone();
+                Button::new(SharedString::from(format!("{list}-remove-{ix}")))
+                    .ghost()
+                    .tooltip("Remove")
+                    .disabled(count <= min_len)
+                    .child(glyph(icon::DELETE))
+                    .on_click(move |_, window, cx| on_change(ListChange::Remove(ix), window, cx))
+                    .into_any_element()
+            };
+            let drop_change = on_change.clone();
+            body = body.child(
+                div()
+                    .id(SharedString::from(format!("{list}-row-{ix}")))
+                    .when(ix == anchor_row, |d| d.anchor_scroll(anchor.clone()))
+                    .when(ix > 0, |d| d.border_t_1().border_color(f.divider))
+                    .min_h(s(48.))
+                    .pl(s(16.))
+                    .pr(s(8.))
+                    .py(s(4.))
+                    .flex()
+                    .items_center()
+                    .gap(s(16.))
+                    .when(ordered, |d| {
+                        d.cursor_grab()
+                            .on_drag(DraggedRow { list, from: ix, title: title.clone() }, |row, _, _, cx| {
+                                let row = row.clone();
+                                cx.new(|_| row)
+                            })
+                            .drag_over::<DraggedRow>(move |style, _, _, _| style.bg(drop_color))
+                            .on_drop(move |row: &DraggedRow, window, cx| {
+                                if row.list == list && row.from != ix {
+                                    drop_change(ListChange::Move { from: row.from, to: ix }, window, cx);
+                                }
+                            })
+                    })
+                    .child(div().flex_none().w(s(16.)).when(ordered, |d| d.child(glyph(GRIPPER).text_color(f.text3))))
+                    .child(two_lines(title, detail, f))
+                    .when(ordered && ix == 0, |d| d.child(badge("Default", f)))
+                    .child(end),
+            );
+        }
+        body
+    }
+}
+
+fn two_lines(title: SharedString, detail: SharedString, f: &Fluent) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(div().truncate().child(title))
+        .when(!detail.is_empty(), |d| d.child(div().truncate().text_xs().text_color(f.text2).child(detail)))
+}
+
+fn badge(text: &'static str, f: &Fluent) -> Div {
+    div()
+        .flex_none()
+        .px(s(8.))
+        .py(px(1.))
+        .rounded_full()
+        .bg(f.accent.opacity(0.15))
+        .text_color(f.accent)
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text)
+}
+
+/// One row of [`add_page`]; `custom`: what the user typed, not from the list
+pub struct AddRow {
+    pub title: SharedString,
+    pub detail: SharedString,
+    pub custom: bool,
+}
+
+/// Body of the [`Subpage`] for adding to a list: search and what it finds. A click adds.
+pub fn add_page(
+    search: &Entity<InputState>,
+    rows: Vec<AddRow>,
+    nothing: impl Into<SharedString>,
+    f: &Fluent,
+    window: &Window,
+    cx: &App,
+    on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Vec<AnyElement> {
+    let on_pick = Rc::new(on_pick);
+    let field = text_input(search, f, window, cx).cleanable(true).suffix(glyph(icon::SEARCH).text_color(f.text2));
+    let found = if rows.is_empty() {
+        div().text_color(f.text2).child(nothing.into()).into_any_element()
+    } else {
+        let hover = f.subtle_hover;
+        surface(f)
+            .children(rows.into_iter().enumerate().map(|(ix, row)| {
+                let on_pick = on_pick.clone();
+                div()
+                    .id(("add-row", ix))
+                    .when(ix > 0, |d| d.border_t_1().border_color(f.divider))
+                    .min_h(s(48.))
+                    .px(s(16.))
+                    .py(s(4.))
+                    .flex()
+                    .items_center()
+                    .gap(s(16.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover))
+                    .child(two_lines(row.title, row.detail, f))
+                    .when(row.custom, |d| d.child(glyph(icon::ADD).text_color(f.accent)))
+                    .on_click(move |_, window, cx| on_pick(ix, window, cx))
+            }))
+            .into_any_element()
+    };
+    vec![div().max_w(s(420.)).child(field).into_any_element(), found]
 }
 
 // ── Pictures (theme, layout) ─────────────────────────────────────────────────
